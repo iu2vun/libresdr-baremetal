@@ -62,6 +62,8 @@ python lsdr_sa.py
 | `lsdr_sa.py` | finestra principale: **Analizzatore di spettro**, **Sinottico FPGA**. *Da rifare per il PL 0.5: usava l'FFT del PL, ora tolta* |
 | `sa_engine.py` | piani dell'analizzatore e API della catena. *Da rifare (FFT, medie e rivelatori passano al PC, in numpy)* |
 | `sa_synoptic.py` | schema a blocchi cliccabile, versioni lette dalla mappa. *Da adeguare alla catena senza FFT* |
+| `dsp_pc.py` | motore numpy: decodifica 12+12, finestre, FFT a blocchi, rivelatori, medie delle tracce, spostamento in frequenza (prove: `check_dsp_pc.py`) |
+| `fir_design.py` | progetto del FIR a 127 prese (remez, minimi quadrati, Kaiser; compensazione del CIC), quantizzazione Q2.16, modello intero del PL, `apply`/`read` sulla scheda (prove: `check_fir_design.py`; prova su scheda: `check_fir_board.py`) |
 | `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`), formato 12+12 incluso |
 | `tx_engine.py`, `tx_duc.py`, `tx_test.py` | generazione TX: portante CW, rumore, DUC |
 | `tornado_ui/` | stile grafico condiviso con gli altri programmi Tornado |
@@ -71,7 +73,8 @@ Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168
 ## Stato e piano
 
 - Verificati su scheda (firmware 0.17 / PL 0.5): sintesi con timing rispettato, mappa del PL a 8 voci, streaming 12+12 a 38,4 MS/s senza perdite. La DUC TX (passo 5a) è provata dalla versione 0.16.
-- Da fare, in ordine: app PC (FFT, medie e rivelatori in numpy sul flusso, pannello FIR con progetto Remez/Kaiser, stile HP 9845C), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
+- App PC: fatti il motore numpy (`dsp_pc.py`) e il progetto del FIR (`fir_design.py`, provato su scheda: errore medio 0,16 dB rispetto al modello). Pavimento di quantizzazione Q2.16 in banda oscura circa 77 dB.
+- Da fare, in ordine: GUI in stile HP 9845C (analizzatore, pannello FIR, sinottico), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
 - Aperti: riferimento esterno 10 MHz / PPS assente (il VCTCXO è circa +10 ppm rispetto al quarzo del PS); AD7291 da verificare; USB OTG abbandonata.
 
 ## Licenza
