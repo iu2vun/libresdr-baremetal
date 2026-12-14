@@ -78,7 +78,7 @@ Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168
 ## Stato e piano
 
 - Verificati su scheda (firmware 0.17 / PL 0.5): sintesi con timing rispettato, mappa del PL a 8 voci, streaming 12+12 a 38,4 MS/s senza perdite. La DUC TX (passo 5a) è provata dalla versione 0.16.
-- App PC: fatti il motore numpy (`dsp_pc.py`) e il progetto del FIR (`fir_design.py`, provato su scheda: errore medio 0,16 dB rispetto al modello). Pavimento di quantizzazione Q2.16 in banda oscura circa 77 dB.
+- App PC: fatti il motore numpy (`dsp_pc.py`) e il progetto del FIR (`fir_design.py`, provato su scheda: errore medio 0,16 dB rispetto al modello). Pavimento di quantizzazione Q2.16 in banda oscura circa 77 dB. GUI HP 9845C complete (analizzatore, pannello FIR, sinottico); resti USB del PC in `pc/lsdr/old/` (nel firmware il codice USB resta ma spento, `LSDR_WITH_USB 0`). Prossimo: TX 5b (riproduzione dalla DDR), 5c (flusso PC -> DAC, UDP 50002), QSPI per ultimo.
 - Da fare, in ordine: GUI in stile HP 9845C (analizzatore, pannello FIR, sinottico), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
 - Aperti: riferimento esterno 10 MHz / PPS assente (il VCTCXO è circa +10 ppm rispetto al quarzo del PS); AD7291 da verificare; USB OTG abbandonata.
 
