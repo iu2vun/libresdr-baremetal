@@ -285,8 +285,9 @@ class StreamParser:
     Contatori: n_iq, n_tr, lost_iq, lost_tr (persi nel PL), seq_err, gap_err, bytes.
     reset() dopo un buco nel flusso di rete: la continuita' riparte dal pacchetto successivo."""
 
-    def __init__(self, trace_decim=1, decode=True):
+    def __init__(self, trace_decim=1, decode=True, raw=False):
         self.decode = decode
+        self.raw = raw                 # raw=True: p["raw"] = byte del payload dei pacchetti I/Q (da decodificare solo se servono)
         self.decim = max(1, trace_decim)
         self.buf = bytearray()
         self.n_iq = self.n_tr = self.lost_iq = self.lost_tr = self.seq_err = self.gap_err = 0
@@ -324,6 +325,8 @@ class StreamParser:
                 self.next_ts = w2 + nsmp
                 self.n_iq += 1
                 p.update(ts=w2, fmt=fmt, shift=(w3 >> 8) & 0xFF, src=(w3 >> 16) & 0x1F, nsmp=nsmp)
+                if self.raw:
+                    p["raw"] = bytes(buf[pos + 32:pos + length])
                 if self.decode:
                     import numpy as np
                     if fmt == IQ_12:
@@ -355,13 +358,13 @@ class StreamRx:
     """Ricevitore dello streaming su UDP: rimette in fila i datagrammi per offset, conta le perdite di rete
     e si riaggancia al primo pacchetto completo dopo un buco. poll() -> pacchetti (vedi StreamParser)."""
 
-    def __init__(self, port=0, rcvbuf=64 << 20, trace_decim=1, decode=True, bind_ip=""):
+    def __init__(self, port=0, rcvbuf=64 << 20, trace_decim=1, decode=True, bind_ip="", raw=False):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
         self.sock.bind((bind_ip, port))
         self.port = self.sock.getsockname()[1]
         self.rcvbuf = self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        self.parser = StreamParser(trace_decim, decode)
+        self.parser = StreamParser(trace_decim, decode, raw)
         self.mem = bytearray(2048)
         self.mv = memoryview(self.mem)
         self.exp_off = 0

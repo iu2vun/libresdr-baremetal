@@ -60,10 +60,15 @@ python lsdr_sa.py
 | File | Ruolo |
 |---|---|
 | `lsdr_sa.py` | finestra principale: **Analizzatore di spettro**, **Sinottico FPGA**. *Da rifare per il PL 0.5: usava l'FFT del PL, ora tolta* |
+| `fir_panel.py` | pannello FIR (GUI HP 9845C): progetto remez/minimi quadrati/Kaiser, risposta di FIR/CIC/semibanda/catena, leggi/scrivi/applica sulla scheda con verifica, salva/carica JSON; si apre da `lsdr_sa.py` (SISTEMA, F6) o da solo (`py fir_panel.py [--sim]`); prove: `check_fir_panel.py` |
+| `lsdr_syn.py` | sinottico della catena RX (ADC -> CIC -> FIR -> semibanda -> flusso): legge i registri 2 volte al secondo, mostra R/SH/C, fs in ogni punto, saturazioni e tap dello streaming; comandi catena on/off, semibanda, R del CIC (calcola SH e C), azzera saturazioni; si apre da `lsdr_sa.py` (SISTEMA, F7) o da solo (`py lsdr_syn.py [--sim]`) |
 | `sa_engine.py` | piani dell'analizzatore e API della catena. *Da rifare (FFT, medie e rivelatori passano al PC, in numpy)* |
 | `sa_synoptic.py` | schema a blocchi cliccabile, versioni lette dalla mappa. *Da adeguare alla catena senza FFT* |
 | `dsp_pc.py` | motore numpy: decodifica 12+12, finestre, FFT a blocchi, rivelatori, medie delle tracce, spostamento in frequenza (prove: `check_dsp_pc.py`) |
 | `fir_design.py` | progetto del FIR a 127 prese (remez, minimi quadrati, Kaiser; compensazione del CIC), quantizzazione Q2.16, modello intero del PL, `apply`/`read` sulla scheda (prove: `check_fir_design.py`; prova su scheda: `check_fir_board.py`) |
+| `sa_core.py` | motore dell'analizzatore senza grafica: parametri, piano FFT (RBW, span), sorgenti `BoardSource` (UDP) e `SimSource`, spazzolata, marcatori, CSV (prove: `check_sa_core.py`) |
+| `hp9845.py` | tema Tornado HP 9845C per PySide6: 8 colori puri, softkey in video inverso, console a colori, riga di comando, effetto CRT |
+| `lsdr_sa.py` | analizzatore di spettro (GUI HP 9845C): `py lsdr_sa.py` (scheda) o `py lsdr_sa.py --sim`; vecchi `lsdr_sa/sa_engine/sa_synoptic` (FFT nel PL, non piu' valida) in `old/` |
 | `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`), formato 12+12 incluso |
 | `tx_engine.py`, `tx_duc.py`, `tx_test.py` | generazione TX: portante CW, rumore, DUC |
 | `tornado_ui/` | stile grafico condiviso con gli altri programmi Tornado |
