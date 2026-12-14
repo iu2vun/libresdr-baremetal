@@ -9,7 +9,7 @@ Uso come modulo:
 Prova da riga di comando (Windows):
     py lsdr_net.py test [ip]        prove di base, senza toccare l'AD9363
     py lsdr_net.py test-ad [ip]     anche init AD9363, taratura LVDS, LO, rate, stato
-    py lsdr_net.py stream [secondi] [formato 8/16/32] [sorgente 1..6] [log2 parole 6..10] [tracce M] [ip]
+    py lsdr_net.py stream [secondi] [formato 8/12/16/32] [sorgente 1, 4..6] [log2 parole 6..10] [tracce M] [ip]
                                     streaming su UDP: banda, perdite, sequenza e continuita'
     py lsdr_net.py map [ip]         mappa dei blocchi del PL (ID, versione, CAPS di ogni pagina)
 """
@@ -32,7 +32,7 @@ CMD_AD_STATUS, CMD_AD_SPI_RD, CMD_AD_SPI_WR, CMD_TUNE = 0x39, 0x3A, 0x3B, 0x3C
 CMD_STREAM_START, CMD_STREAM_STOP, CMD_STREAM_STATUS = 0x20, 0x21, 0x22
 
 # streaming: formati, sorgenti del router, pacchetti del PL (rtl/lsdr_stream.v)
-IQ_8, IQ_16, IQ_32 = 0, 1, 2
+IQ_8, IQ_16, IQ_32, IQ_12 = 0, 1, 2, 3     # IQ_12: 12+12 bit impacchettati, 3 byte/campione (PL 0.5)
 SRC_RX1, SRC_RX2, SRC_MIX, SRC_CIC, SRC_FIR, SRC_OUT = 1, 2, 3, 4, 5, 6
 PKT_MAGIC, PKT_IQ, PKT_TRACE = 0x534C, 1, 2
 DG_HDR = 16                       # intestazione dei datagrammi dello streaming (lsdr_strnet.h)
@@ -189,8 +189,9 @@ class LibreSDR:
             self.call(CMD_WR_FIX, addr, len(part), struct.pack("<%dI" % len(part), *[w & 0xFFFFFFFF for w in part]))
 
     # --- AD9363 ------------------------------------------------------------------
-    def ad_init(self, extended=False, fdd=True):
-        """Inizializzazione (calibrazioni, qualche secondo)."""
+    def ad_init(self, extended=True, fdd=True):
+        """Inizializzazione (calibrazioni, qualche secondo). extended=True: driver in modo AD9361
+        (LO 70 MHz-6 GHz, banda fino a 56 MHz, fuori specifica per l'AD9363); False: limiti AD9363."""
         self.call(CMD_AD_INIT, int(extended), int(fdd), timeout=15.0, retries=1)
 
     def tune(self, tx=False):
@@ -263,6 +264,19 @@ class LibreSDR:
         return dict(zip(k, struct.unpack("<16I", self.call(CMD_STREAM_STATUS, timeout=1.0))))
 
 
+def unpack_iq12(data):
+    """Dati di un pacchetto 12+12 (campione k nei byte 3k..3k+2 = I[7:0], {Q[3:0], I[11:8]}, Q[11:4]) ->
+    numpy complex64 con valori interi a 12 bit."""
+    import numpy as np
+    b = np.frombuffer(data, dtype=np.uint8)
+    b = b[:len(b) - len(b) % 3].reshape(-1, 3).astype(np.int32)
+    i = b[:, 0] | ((b[:, 1] & 0x0F) << 8)
+    q = (b[:, 1] >> 4) | (b[:, 2] << 4)
+    i = np.where(i >= 2048, i - 4096, i)
+    q = np.where(q >= 2048, q - 4096, q)
+    return (i.astype(np.float32) + 1j * q.astype(np.float32)).astype(np.complex64)
+
+
 class StreamParser:
     """Divide il flusso di byte in pacchetti del PL e controlla sequenza e continuita'.
     feed(bytes) -> lista di pacchetti: dict(type, seq, drops, ...); con decode=True anche:
@@ -312,9 +326,12 @@ class StreamParser:
                 p.update(ts=w2, fmt=fmt, shift=(w3 >> 8) & 0xFF, src=(w3 >> 16) & 0x1F, nsmp=nsmp)
                 if self.decode:
                     import numpy as np
-                    dt = {IQ_8: np.int8, IQ_16: np.int16, IQ_32: np.int32}[fmt]
-                    v = np.frombuffer(bytes(buf[pos + 32:pos + length]), dtype=dt).astype(np.float32)
-                    p["iq"] = (v[0::2] + 1j * v[1::2]).astype(np.complex64)
+                    if fmt == IQ_12:
+                        p["iq"] = unpack_iq12(bytes(buf[pos + 32:pos + length]))
+                    else:
+                        dt = {IQ_8: np.int8, IQ_16: np.int16, IQ_32: np.int32}[fmt]
+                        v = np.frombuffer(bytes(buf[pos + 32:pos + length]), dtype=dt).astype(np.float32)
+                        p["iq"] = (v[0::2] + 1j * v[1::2]).astype(np.complex64)
             elif typ == PKT_TRACE:
                 blk, n = w2 & 0xFFFFFFFF, (w2 >> 32) & 0xFFFF
                 if self.next_blk is not None and blk != self.next_blk + drops * self.decim:
@@ -497,10 +514,10 @@ def stream_test(ip, seconds=2.0, fmt=IQ_8, src=SRC_RX1, log2w=10, trace_decim=0)
         sdr.tune()
         st = sdr.ad_status()
     fs = st["rx_fs_hz"]
-    shift = {IQ_8: 16, IQ_16: 11, IQ_32: 0}[fmt]       # sorgenti grezze: 12 bit x 2048
-    bpp = {IQ_8: 2, IQ_16: 4, IQ_32: 8}[fmt]
+    shift = {IQ_8: 16, IQ_16: 11, IQ_32: 0, IQ_12: 11}[fmt]       # sorgenti grezze: 12 bit x 2048
+    bpp = {IQ_8: 2, IQ_16: 4, IQ_32: 8, IQ_12: 3}[fmt]
     print("sorgente %d, formato %d bit, fs %.2f MS/s: flusso atteso %.1f MB/s (+ intestazioni)" %
-          (src, {IQ_8: 8, IQ_16: 16, IQ_32: 32}[fmt], fs / 1e6, fs * bpp / 1e6 if src in (1, 2) else float("nan")))
+          (src, {IQ_8: 8, IQ_16: 16, IQ_32: 32, IQ_12: 12}[fmt], fs / 1e6, fs * bpp / 1e6 if src in (1, 2) else float("nan")))
     rx = StreamRx(trace_decim=max(1, trace_decim), decode=False)
     print("ricezione sulla porta UDP %d, buffer di sistema %d MB" % (rx.port, rx.rcvbuf >> 20))
     sdr.stream_start(rx.port, src=src, fmt=fmt, shift=shift, log2w=log2w, trace_decim=trace_decim)
@@ -534,7 +551,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "stream":
         a = sys.argv[2:]
         secs = float(a[0]) if len(a) > 0 else 2.0
-        fmt = {"8": IQ_8, "16": IQ_16, "32": IQ_32}[a[1]] if len(a) > 1 else IQ_8
+        fmt = {"8": IQ_8, "16": IQ_16, "32": IQ_32, "12": IQ_12}[a[1]] if len(a) > 1 else IQ_8
         src = int(a[2]) if len(a) > 2 else SRC_RX1
         l2w = int(a[3]) if len(a) > 3 else 10
         trd = int(a[4]) if len(a) > 4 else 0

@@ -51,7 +51,7 @@ int lsdr_stream_stop(uint32_t timeout_ms)
 int lsdr_stream_start(const lsdr_stream_cfg_t *cfg, uint32_t timeout_ms)
 {
     u32 ctrl, a;
-    if (cfg->src < 0 || cfg->src >= DSP_SRC_COUNT || cfg->fmt > LSDR_IQ_32 || cfg->shift < 0 || cfg->shift > 23 ||
+    if (cfg->src < 0 || cfg->src >= DSP_SRC_COUNT || cfg->fmt > LSDR_IQ_12 || cfg->shift < 0 || cfg->shift > 23 ||
         cfg->log2w < 6 || cfg->log2w > 10)
         return XST_INVALID_PARAM;
     if (!(lsdr_rd(LSDR_ADIF_BASE + ADIF_REG_STATUS) & ADIF_ST_DCLK))
@@ -69,7 +69,7 @@ int lsdr_stream_start(const lsdr_stream_cfg_t *cfg, uint32_t timeout_ms)
     str_wr(STR_REG_RING_LOG2, LSDR_STR_RING_LOG2);
     str_wr(STR_REG_TR_DECIM, cfg->tr_decim ? cfg->tr_decim : 1U);
     lsdr_wr(LSDR_RTR_BASE + RTR_REG_DST_SEL0 + 4U * RTR_DST_STREAM, (u32)cfg->src);
-    ctrl = (cfg->iq_on ? 1U : 0U) | (cfg->tr_on ? 2U : 0U) | ((u32)cfg->fmt << 2) | ((u32)cfg->shift << 4) |
+    ctrl = (cfg->iq_on ? 1U : 0U) | ((u32)cfg->fmt << 2) | ((u32)cfg->shift << 4) |
            ((u32)cfg->log2w << 12);
     str_wr(STR_REG_CTRL, ctrl);
     str_wr(STR_REG_RP, 0U);
@@ -103,5 +103,12 @@ volatile const uint64_t *lsdr_stream_ptr(uint32_t pos)
 
 uint32_t lsdr_stream_spp(const lsdr_stream_cfg_t *cfg)
 {
+    if (cfg->fmt == LSDR_IQ_12)
+        return 2U << cfg->log2w;                 /* 3/4 delle parole, 8 campioni ogni 3 parole */
     return (1U << cfg->log2w) * (cfg->fmt == LSDR_IQ_8 ? 4U : cfg->fmt == LSDR_IQ_16 ? 2U : 1U);
+}
+
+uint32_t lsdr_stream_payload(const lsdr_stream_cfg_t *cfg)
+{
+    return (cfg->fmt == LSDR_IQ_12) ? (24U << cfg->log2w) / 4U : 8U << cfg->log2w;
 }

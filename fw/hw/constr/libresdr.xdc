@@ -101,18 +101,12 @@ create_clock -name clk10 -period 100.000 [get_ports clk10_in]
 # DATA_CLK AD9363: 122.88 MHz massimo. Catena a un canale (1R1T, DATA_CLK = 2 x fs) fino a 61.44 MS/s;
 # il 2R2T (DATA_CLK = 4 x fs) resta possibile solo fino a 30.72 MS/s. (Prima: 245.76 MHz, 2R2T a 61.44 MS/s.)
 create_clock -name l_clk -period 8.138 [get_ports rx_clk_in_p]
-
-# Clock del calcolo FFT: l_clk / 2 dal BUFGCE in lsdr_fft, abilitato a cicli alterni (fronti 1, 3, 5... di
-# l_clk). Gli attraversamenti l_clk <-> l_fclk sono sincroni e analizzati normalmente.
-create_generated_clock -name l_fclk -source [get_pins i_dsp/i_fft/i_fclk_buf/I] -edges {1 2 5} \
-    [get_pins i_dsp/i_fft/i_fclk_buf/O]
+# PL 0.5: l_fclk (clock dell'FFT) tolto insieme all'FFT; lo streaming impacchetta direttamente in l_clk.
 
 # Attraversamenti l_clk <-> AXI: contatori Gray, toggle, configurazione quasi statica,
 # memoria di cattura a doppio clock
 set_max_delay -datapath_only -from [get_clocks l_clk]      -to [get_clocks clk_fpga_0] 4.000
 set_max_delay -datapath_only -from [get_clocks clk_fpga_0] -to [get_clocks l_clk]      4.000
-set_max_delay -datapath_only -from [get_clocks l_fclk]     -to [get_clocks clk_fpga_0] 4.000
-set_max_delay -datapath_only -from [get_clocks clk_fpga_0] -to [get_clocks l_fclk]     4.000
 
 # Contatori Gray e registro periodo PPS -> dominio AXI (clk_fpga_0)
 set_max_delay -datapath_only -from [get_clocks clk40] -to [get_clocks clk_fpga_0] 10.000

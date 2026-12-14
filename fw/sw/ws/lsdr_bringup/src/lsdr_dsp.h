@@ -1,34 +1,30 @@
 /*
- * lsdr_dsp.h — catena DSP in PL (NCO + mixer, CIC, FIR di compensazione, semibanda /2)
+ * lsdr_dsp.h — catena DSP in PL (PL 0.5: CIC, FIR a fase lineare 127 prese, semibanda /2; NCO e mixer tolti)
  * e memoria di cattura dei punti di prelievo. Registri in lsdr_regs.h (pagina 0x2000).
  */
 #ifndef LSDR_DSP_H
 #define LSDR_DSP_H
 
 #include <stdint.h>
+#include "lsdr_regs.h"
 
 typedef struct {
     int      en;                    /* 1 = catena in funzione dopo APPLY      */
     int      hb;                    /* 1 = semibanda /2 attivo                */
-    int      ch;                    /* 0 = CH1, 1 = CH2                       */
-    uint32_t nco_inc;               /* f_nco = inc * fs / 2^32                */
-    uint32_t nco_poff;
+    int      ch;                    /* ignorato dal PL (sempre CH1)           */
     uint32_t r;                     /* decimazione CIC, 1..8192               */
     uint32_t sh, c;                 /* scala CIC (da lsdr_dsp_cic_params)     */
-    int32_t  coef[15];              /* FIR Q2.16, 65536 = 1.0                 */
+    int32_t  coef[DSP_NTAPS];       /* FIR Q2.16, 65536 = 1.0: h[0..63], h[63] presa centrale */
 } lsdr_dsp_cfg_t;
 
-extern const int32_t lsdr_dsp_coef_pass[15];   /* passante                       */
-extern const int32_t lsdr_dsp_coef_comp[15];   /* compensazione CIC 5 stadi, banda 0..0,2 fs_out */
+extern const int32_t lsdr_dsp_coef_pass[DSP_NTAPS];   /* passante (presa centrale, ritardo 63 campioni) */
+extern const int32_t lsdr_dsp_coef_comp[DSP_NTAPS];   /* compensazione CIC 5 stadi, banda 0..0,2 fs_out */
 
 int      lsdr_dsp_probe(void);                         /* 1 = ID letto */
 
 /* scala del CIC per R e guadagno digitale 2^g (g = 0: guadagno unitario).
  * Formula esatta (interi a 128 bit), uguale ai modelli Python. 0 = ok */
 int      lsdr_dsp_cic_params(uint32_t r, int g, uint32_t *sh, uint32_t *c);
-
-uint32_t lsdr_dsp_nco_inc(int64_t f_mhz, uint32_t fs_hz);  /* f in milli-Hz (negativa ammessa) */
-int32_t  lsdr_dsp_nco_hz(uint32_t inc, uint32_t fs_hz);
 
 void     lsdr_dsp_read_cfg(lsdr_dsp_cfg_t *cfg);           /* registri attuali */
 uint32_t lsdr_dsp_status(void);

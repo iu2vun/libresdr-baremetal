@@ -10,11 +10,14 @@
 static inline u32 dsp_rd(u32 off)          { return lsdr_rd(LSDR_DSP_BASE + off); }
 static inline void dsp_wr(u32 off, u32 v)  { lsdr_wr(LSDR_DSP_BASE + off, v); }
 
-const int32_t lsdr_dsp_coef_pass[15] = { 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+const int32_t lsdr_dsp_coef_pass[DSP_NTAPS] = { [DSP_NTAPS - 1] = 65536 };
 
-/* tools: design_comp(15, 0.2) in hw/sim/check_dsp_fir.py (minimi quadrati, |sinc|^5) */
-const int32_t lsdr_dsp_coef_comp[15] = {
-    445, -1298, 764, 1578, -986, -4352, -5989, 85223, -5989, -4352, -986, 1578, 764, -1298, 445
+/* design_comp(127, 0.2)[:64] in hw/sim/check_dsp.py (minimi quadrati, |sinc|^5): h[0..62], h[63] centrale */
+const int32_t lsdr_dsp_coef_comp[DSP_NTAPS] = {
+    -6, 11, 0, -11, 0, 12, 3, -11, -6, 10, 10, -6, -13, 0, 14, 6,
+    -12, -12, 6, 16, 2, -16, -10, 12, 17, -4, -21, -7, 18, 18, -9, -25,
+    -4, 25, 19, -16, -31, -1, 34, 21, -26, -40, 4, 49, 26, -41, -59, 11,
+    80, 40, -75, -106, 24, 166, 93, -177, -297, 40, 600, 564, -824, -3431, -6048, 84321
 };
 
 int lsdr_dsp_probe(void)
@@ -148,21 +151,6 @@ int lsdr_dsp_cic_params(uint32_t r, int g, uint32_t *sh, uint32_t *c)
     return XST_SUCCESS;
 }
 
-uint32_t lsdr_dsp_nco_inc(int64_t f_mhz, uint32_t fs_hz)
-{
-    u64 a = (f_mhz < 0) ? (u64)(-f_mhz) : (u64)f_mhz;
-    u64 hi = (a / 1000U) << 32;                 /* a < 2^36 mHz: nessun overflow a 64 bit */
-    u64 lo = ((a % 1000U) << 32) / 1000U;
-    u32 inc = (fs_hz != 0U) ? (u32)((hi + lo + fs_hz / 2U) / fs_hz) : 0U;
-    return (f_mhz < 0) ? (u32)(0U - inc) : inc;
-}
-
-int32_t lsdr_dsp_nco_hz(uint32_t inc, uint32_t fs_hz)
-{
-    int64_t v = (int64_t)(int32_t)inc * (int64_t)fs_hz;
-    return (int32_t)((v + (v >= 0 ? (1LL << 31) : -(1LL << 31))) / (1LL << 32));
-}
-
 void lsdr_dsp_read_cfg(lsdr_dsp_cfg_t *cfg)
 {
     u32 ctrl = dsp_rd(DSP_REG_CTRL);
@@ -171,8 +159,6 @@ void lsdr_dsp_read_cfg(lsdr_dsp_cfg_t *cfg)
     cfg->en       = (ctrl & DSP_CTRL_EN) ? 1 : 0;
     cfg->hb       = (ctrl & DSP_CTRL_HB) ? 1 : 0;
     cfg->ch       = (ctrl & DSP_CTRL_CH2) ? 1 : 0;
-    cfg->nco_inc  = dsp_rd(DSP_REG_NCO_INC);
-    cfg->nco_poff = dsp_rd(DSP_REG_NCO_POFF);
     cfg->r        = (dsp_rd(DSP_REG_CIC_RM1) & 0x1FFFU) + 1U;
     cfg->sh       = dsp_rd(DSP_REG_CIC_SH) & 0x7FU;
     cfg->c        = dsp_rd(DSP_REG_CIC_C) & 0x3FFFFU;
@@ -199,8 +185,6 @@ int lsdr_dsp_apply(const lsdr_dsp_cfg_t *cfg, uint32_t timeout_ms)
 
     dsp_wr(DSP_REG_CTRL, (cfg->en ? DSP_CTRL_EN : 0U) | (cfg->hb ? DSP_CTRL_HB : 0U) |
                          (cfg->ch ? DSP_CTRL_CH2 : 0U));
-    dsp_wr(DSP_REG_NCO_INC,  cfg->nco_inc);
-    dsp_wr(DSP_REG_NCO_POFF, cfg->nco_poff);
     dsp_wr(DSP_REG_CIC_RM1,  cfg->r - 1U);
     dsp_wr(DSP_REG_CIC_SH,   cfg->sh);
     dsp_wr(DSP_REG_CIC_C,    cfg->c);

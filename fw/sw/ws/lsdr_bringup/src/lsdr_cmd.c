@@ -10,7 +10,7 @@
 #include "lsdr_stream.h"
 #include "lsdr_strnet.h"
 
-#define FW_VER_NUM   0x0010U        /* 0.16: [15:8] major, [7:0] minor */
+#define FW_VER_NUM   0x0011U        /* 0.17: [15:8] major, [7:0] minor */
 
 static lsdr_cmd_stats_t g_st;
 

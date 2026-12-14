@@ -2,29 +2,30 @@
 
 *Tornado Laboratori* — firmware **senza Linux** per la **LibreSDR** (Zynq 7020 + AD9363): il processore (PS) esegue un firmware bare-metal minimale e tutta l'elaborazione del segnale sta in una **pipeline FPGA custom** (PL), comandata dal PC via Ethernet. Il PC fa FFT/IFFT, analisi e demodulazione.
 
-Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
+**Versione attuale: firmware 0.17 + PL 0.5**, verificata su scheda (streaming 12+12 a 38,4 MS/s, 115,8 MB/s, senza perdite). Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
 
 ## Hardware
 
-- LibreSDR (ZynqSDR rev5): XC7Z020, **AD9363** (non AD9361), DDR3L 1 GB, PHY Gigabit RTL8211E, VCTCXO 40 MHz. Inventario dei componenti, con i punti ancora da verificare sulla scheda, in `fw/HW_INVENTORY.md`.
+- LibreSDR (ZynqSDR rev5): XC7Z020, **AD9363** pilotato come AD9361 (modo esteso 70 MHz–6 GHz, fuori specifica), DDR3L 1 GB, PHY Gigabit RTL8211E, VCTCXO 40 MHz. Inventario dei componenti, con i punti ancora da verificare sulla scheda, in `fw/HW_INVENTORY.md`.
 - Console seriale 115200 baud; collegamento Ethernet punto-punto con il PC.
 
 ## Pipeline FPGA (`fw/hw/rtl`)
 
-Catena a un canale (1R1T, FDD), `DATA_CLK = 2·fs` (61,44 MHz a 30,72 MS/s).
+Catena a un canale (1R1T, FDD), `DATA_CLK = 2·fs` (61,44 MHz a 30,72 MS/s, 76,8 MHz a 38,4 MS/s). Obiettivo del PL 0.5: acquisizione alla massima banda e lavoro pesante sul PC. Nel PL non ci sono più FFT, tracce, rivelatori, medie, NCO e mixer RX: centro banda = LO, spostamenti e demodulazione si fanno sul PC.
 
 | Blocco | Funzione |
 |---|---|
 | `lsdr_adif*` | interfaccia LVDS verso l'AD9363 (RX/TX, taratura) |
-| `lsdr_dsp*` | **DDC**: NCO + mixer, CIC a 5 stadi (R = 1…8192), FIR a 15 prese, semibanda ÷2 |
-| `lsdr_route` | router: sorgenti (RX grezzo, mixer, CIC, FIR, uscita DDC) → cattura / FFT / streaming |
-| `lsdr_fft*` | FFT 64–8192 punti, finestre, IFFT, tracce / rivelatori / medie |
-| `lsdr_stream` | streaming dei campioni su Ethernet con doppio buffer |
-| `lsdr_duc`, `lsdr_tx` | **DUC** (in prova): FIR 15 prese, semibanda ×2, CIC a interpolazione, NCO + mixer |
+| `lsdr_dsp*` | **DDC**: CIC a 5 stadi (R = 1…8192), **FIR a fase lineare a 127 prese** (`lsdr_dsp_fir_sym`: 64 coefficienti Q2.16, MAC multiplexati con pre-sommatore, 2 cicli per campione), semibanda ÷2 |
+| `lsdr_route` | router: sorgenti (RX grezzo, CIC, FIR, uscita DDC) → cattura / streaming |
+| `lsdr_stream` | streaming dei campioni su Ethernet da anello DDR di 32 MB; I/Q a 8, 12 (impacchettato, 3 byte/campione), 16 o 32 bit |
+| `lsdr_duc`, `lsdr_tx` | **DUC** (provata su scheda, passo 5a): FIR 15 prese, semibanda ×2, CIC a interpolazione, NCO + mixer |
 | `lsdr_spi_*`, `lsdr_freqmeter` | SPI dell'AD9363 e del DAC5311 (tuning VCTCXO), misura di frequenza / PPS |
 | `lsdr_top`, `lsdr_axil_bridge` | top-level e bus AXI-Lite verso il PS |
 
 Ogni pagina di registri espone `ID` a `0x000`, `VERSION` a `0xFF8` e `CAPS` a `0xFFC`; la mappa è definita in `lsdr_top.v` e leggibile dal PC (`lsdr_net.py map`). Base del PL `0x43C00000`.
+
+Utilizzo dopo la sintesi (PL 0.5, Vivado 2022.2): WNS +0,28 ns, 168/220 DSP, 25 tile di BRAM, 17.586 LUT.
 
 Build in Vivado 2022.2:
 
@@ -33,17 +34,19 @@ cd fw/hw
 vivado -mode batch -source scripts/build.tcl
 ```
 
+Su Windows, in PowerShell, `. .\xenv.ps1` (dalla radice del repository) prepara l'ambiente Xilinx; se Vivado e Vitis sono installati altrove, si modificano i percorsi in `xenv.ps1` / `xenv.bat`.
+
 Simulazioni (Icarus Verilog) in `fw/hw/sim`. Dettagli su PS7 e mappa registri in `fw/README.md`.
 
 ## Firmware (`fw/sw/ws/lsdr_bringup/src`)
 
-Applicazione bare-metal per Vitis 2022.2: inizializzazione dell'AD9363 (driver Analog Devices `no-OS`, licenza BSD-3-Clause, intestazioni originali conservate), stack Ethernet, interprete dei comandi UDP e streaming. Caricamento via JTAG con `fw/sw/scripts/run_bringup.tcl`.
+Applicazione bare-metal per Vitis 2022.2 (versione 0.17): inizializzazione dell'AD9363 (driver Analog Devices `no-OS`, licenza BSD-3-Clause, intestazioni originali conservate), stack Ethernet, interprete dei comandi UDP e streaming. Compilazione da riga di comando con `xsct fw/sw/scripts/build_fw.tcl` (crea piattaforma e applicazione in `fw/sw/build`, dall'`.xsa` generato dalla sintesi). Caricamento via JTAG con `fw/sw/scripts/run_bringup.tcl` (in XSCT: `source …/run_bringup.tcl`). La console seriale è a 115200 8N1.
 
 ## Protocollo di rete (solo UDP)
 
 - **Comandi** sulla porta `50000`, intestazione 12 byte: magic `0x534C`, comando, sequenza, indirizzo, conteggio. Lettura fino a 360 parole, scrittura fino a 365; i duplicati sono memorizzati per peer.
 - Comandi: PING, INFO, STATS, **MAP** (mappa del PL), lettura/scrittura registri PL, STREAM_START/STOP/STATUS, comandi AD9363 (init, LO RX/TX, rate, banda, guadagno, attenuazione, stato, SPI), taratura LVDS.
-- **Streaming RX** dalla porta `50001`: buffer DDR di 32 MB inviato senza copie a pacchetti da 1456 byte con intestazione di 16 byte (sequenza, offset). Misurato: **118,4 MB/s a 16 bit** e **61,7 MB/s a 8 bit**, senza perdite.
+- **Streaming RX** dalla porta `50001`: buffer DDR di 32 MB inviato senza copie a pacchetti da 1456 byte con intestazione di 16 byte (sequenza, offset). Misurato senza perdite: **115,8 MB/s in 12+12 a 38,4 MS/s** (97 % del gigabit), 92,6 MB/s in 12+12 a 30,72 MS/s, 118,4 MB/s a 16 bit e 61,7 MB/s a 8 bit (PL 0.4).
 - La porta `50002` è riservata ai dati TX (in sviluppo).
 
 ## Applicazioni PC (`pc/lsdr`)
@@ -56,21 +59,20 @@ python lsdr_sa.py
 
 | File | Ruolo |
 |---|---|
-| `lsdr_sa.py` | finestra principale: connessione, **Analizzatore di spettro**, **Sinottico FPGA** |
-| `sa_engine.py` | piani dell'analizzatore e API della catena (lettura/applicazione, stato, cattura) |
-| `sa_synoptic.py` | schema a blocchi cliccabile, versioni lette dalla mappa, stato periodico, spettro/cattura |
-| `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`) |
+| `lsdr_sa.py` | finestra principale: **Analizzatore di spettro**, **Sinottico FPGA**. *Da rifare per il PL 0.5: usava l'FFT del PL, ora tolta* |
+| `sa_engine.py` | piani dell'analizzatore e API della catena. *Da rifare (FFT, medie e rivelatori passano al PC, in numpy)* |
+| `sa_synoptic.py` | schema a blocchi cliccabile, versioni lette dalla mappa. *Da adeguare alla catena senza FFT* |
+| `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`), formato 12+12 incluso |
 | `tx_engine.py`, `tx_duc.py`, `tx_test.py` | generazione TX: portante CW, rumore, DUC |
 | `tornado_ui/` | stile grafico condiviso con gli altri programmi Tornado |
 
-Rete: PC `192.168.50.1/24` senza gateway, scheda `192.168.50.2`.
+Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168.50.2`.
 
 ## Stato e piano
 
-- Provati su scheda: catena RX/DDC, FFT, streaming, taratura LVDS, analizzatore (LO spostato + NCO su un nullo del CIC, senza continua al centro).
-- In prova: **DUC** (TX). Verifica del modello bit-exact in simulazione su 8 scenari.
-- Da fare: lettore DDR con buffer TX da 256 MB, streaming TX continuo dal PC (UDP 50002), blocchi TX nel sinottico, avvio autonomo da QSPI (`BOOT.BIN`).
-- Aperti: AD7291 non rilevato su I²C; VCTCXO circa +10 ppm rispetto al quarzo del PS (manca un riferimento 10 MHz / PPS); USB OTG abbandonata.
+- Verificati su scheda (firmware 0.17 / PL 0.5): sintesi con timing rispettato, mappa del PL a 8 voci, streaming 12+12 a 38,4 MS/s senza perdite. La DUC TX (passo 5a) è provata dalla versione 0.16.
+- Da fare, in ordine: app PC (FFT, medie e rivelatori in numpy sul flusso, pannello FIR con progetto Remez/Kaiser, stile HP 9845C), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
+- Aperti: riferimento esterno 10 MHz / PPS assente (il VCTCXO è circa +10 ppm rispetto al quarzo del PS); AD7291 da verificare; USB OTG abbandonata.
 
 ## Licenza
 

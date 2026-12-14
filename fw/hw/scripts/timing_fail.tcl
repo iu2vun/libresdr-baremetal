@@ -1,6 +1,6 @@
 # timing_fail.tcl - riassume i percorsi che non chiudono, raggruppati per blocco.
 # Uso (Vivado 2022.2 Tcl Shell, dopo che build.tcl ha finito):
-#   cd D:/lsdr/fw/hw
+#   cd C:/Users/Riccardo/Documents/Code/libresdr-baremetal-main/fw/hw
 #   source scripts/timing_fail.tcl
 # Scrive out/timing_fail.txt: per ogni blocco di destinazione, il numero di percorsi negativi
 # (su un campione dei 3000 peggiori) e lo slack peggiore, piu' i 15 percorsi peggiori in dettaglio.

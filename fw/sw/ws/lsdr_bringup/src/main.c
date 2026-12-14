@@ -21,7 +21,6 @@
 #include "lsdr_ad9363.h"
 #include "lsdr_adif.h"
 #include "lsdr_dsp.h"
-#include "lsdr_fft.h"
 #include "lsdr_stream.h"
 #include "lsdr_usb.h"
 #include "lsdr_eth.h"
@@ -32,7 +31,7 @@
 #include <malloc.h>
 
 #define FW_NAME     "LibreSDR bring-up"
-#define FW_VERSION  "0.16"
+#define FW_VERSION  "0.17"
 
 /* canale USB abbandonato (2026-11-09): codice lasciato nel progetto ma non avviato */
 #define LSDR_WITH_USB   0
@@ -506,12 +505,13 @@ static void cmd_ad_init(void)
     char buf[8];
     int mode, fdd = 1, n, ret;
 
-    xil_printf("modo: 0 = AD9363 (325-3800 MHz, BW 20 MHz)  1 = esteso (70-6000 MHz, BW 56 MHz, fuori spec): ");
-    if (con_readline(buf, sizeof(buf)) <= 0 || (buf[0] != '0' && buf[0] != '1') || buf[1]) {
+    xil_printf("modo: 0 = AD9363 (325-3800 MHz, BW 20 MHz)  1 = AD9361 (70-6000 MHz, BW 56 MHz, predefinito): ");
+    n = con_readline(buf, sizeof(buf));
+    if (n < 0 || (n > 0 && ((buf[0] != '0' && buf[0] != '1') || buf[1]))) {
         xil_printf("annullato\r\n");
         return;
     }
-    mode = buf[0] - '0';
+    mode = (n > 0) ? buf[0] - '0' : LSDR_AD_MODE_EXTENDED;
     xil_printf("duplex: 0 = solo RX, TX spento (scalda meno)  1 = FDD, TX+RX (predefinito): ");
     n = con_readline(buf, sizeof(buf));
     if (n < 0 || (n > 0 && ((buf[0] != '0' && buf[0] != '1') || buf[1]))) {
@@ -1062,8 +1062,7 @@ static int g_dsp_g;                 /* guadagno digitale 2^g del CIC */
 static int g_dsp_fir;               /* 0 passante, 1 compensazione */
 
 static const char *const dsp_src_name[DSP_SRC_COUNT] = {
-    "nessuna", "RX CH1 grezzo (x2048)", "RX CH2 grezzo (x2048)", "uscita mixer", "uscita CIC",
-    "uscita FIR", "uscita finale"
+    "nessuna", "RX grezzo (x2048)", "(assente)", "(assente)", "uscita CIC", "uscita FIR", "uscita finale"
 };
 
 static int dsp_fs(u32 *fs)
@@ -1082,14 +1081,12 @@ static void dsp_print_cfg(const lsdr_dsp_cfg_t *c, u32 fs)
     u32 rate = fs ? fs / c->r / (c->hb ? 2U : 1U) : 0U;
     int k;
 
-    xil_printf("  catena %s, canale CH%d, semibanda %s\r\n",
-               c->en ? "ATTIVA" : "ferma", c->ch + 1, c->hb ? "si (/2)" : "no");
-    xil_printf("  NCO: inc 0x%08x", c->nco_inc);
-    if (fs) xil_printf("  = %d Hz", lsdr_dsp_nco_hz(c->nco_inc, fs));
-    xil_printf("\r\n  CIC: R=%d  shift=%d  C=0x%05x  (guadagno 2^%d)\r\n", c->r, c->sh, c->c, g_dsp_g);
+    xil_printf("  catena %s, semibanda %s (centro = LO dell'AD9363, nessun NCO)\r\n",
+               c->en ? "ATTIVA" : "ferma", c->hb ? "si (/2)" : "no");
+    xil_printf("  CIC: R=%d  shift=%d  C=0x%05x  (guadagno 2^%d)\r\n", c->r, c->sh, c->c, g_dsp_g);
     if (fs) xil_printf("  fs ingresso %d Hz -> uscita %d Hz\r\n", fs, rate);
-    xil_printf("  FIR (Q2.16):");
-    for (k = 0; k < DSP_NTAPS; k++) xil_printf(" %d", c->coef[k]);
+    xil_printf("  FIR 127 prese (Q2.16, h[0..63], h[63] centrale):");
+    for (k = 0; k < DSP_NTAPS; k++) xil_printf("%s%d", (k % 16) ? " " : "\r\n   ", c->coef[k]);
     xil_printf("\r\n");
 }
 
@@ -1124,9 +1121,9 @@ static void dsp_capture_cmd(void)
     s32 pk = 0, x, y;
     int ret;
 
-    xil_printf("sorgente: 1 RX CH1  2 RX CH2  3 mixer  4 CIC  5 FIR  6 finale [6]: ");
+    xil_printf("sorgente: 1 RX grezzo  4 CIC  5 FIR  6 finale [6]: ");
     if (con_readline(buf, sizeof(buf)) > 0 && parse_dec(buf, &src) != XST_SUCCESS) { xil_printf("annullato\r\n"); return; }
-    if (src < 1 || src >= DSP_SRC_COUNT) { xil_printf("annullato\r\n"); return; }
+    if (src < 1 || src >= DSP_SRC_COUNT || src == DSP_SRC_RX2 || src == DSP_SRC_MIX) { xil_printf("annullato\r\n"); return; }
     xil_printf("campioni 1..%d [1024]: ", DSP_CAP_MAX);
     if (con_readline(buf, sizeof(buf)) > 0 && parse_dec(buf, &n) != XST_SUCCESS) { xil_printf("annullato\r\n"); return; }
     ret = lsdr_dsp_capture((int)src, n, 200U);
@@ -1156,25 +1153,22 @@ static void dsp_capture_cmd(void)
     dsp_status_line();
 }
 
-/* preset di prova: il tono TX (comandi 'I', 'L' 1, 'y' 1) viene portato in continua dal mixer */
+/* preset di prova: R = 4, compensazione del CIC, semibanda; col tono TX (comandi 'I', 'L' 1, 'y' 1) entro
+ * 0,1 fs/4 dal LO, 'c' (finale) mostra il tono con la stessa ampiezza (RMS AC) del grezzo x2048 */
 static void dsp_preset(void)
 {
-    u64 v;
-    int neg, ret;
+    int ret;
     u32 fs;
 
     if (dsp_fs(&fs) != XST_SUCCESS) return;
-    if (ask_fixed("frequenza del tono TX [kHz]: ", 3, &v, &neg) != XST_SUCCESS) return;
     g_dsp.en = 1; g_dsp.hb = 1;
-    g_dsp.nco_inc = lsdr_dsp_nco_inc((neg ? -(s64)v : (s64)v) * 1000LL, fs);
-    g_dsp.nco_poff = 0;
     dsp_set_cic(4U, 0);
     memcpy(g_dsp.coef, lsdr_dsp_coef_comp, sizeof(g_dsp.coef));
     g_dsp_fir = 1;
     ret = lsdr_dsp_apply(&g_dsp, 100U);
     if (ret != XST_SUCCESS) { xil_printf("APPLY fallita (%d)\r\n", ret); return; }
     dsp_print_cfg(&g_dsp, fs);
-    xil_printf("applicato. Ora 'c' (finale): |DC| ~ ampiezza del tono nella banda in uscita.\r\n");
+    xil_printf("applicato. Ora 'c' (finale).\r\n");
 }
 
 static void cmd_dsp(void)
@@ -1182,18 +1176,21 @@ static void cmd_dsp(void)
     char buf[40];
     u32 fs = 0;
     int quit = 0, ret;
-    u64 v;
-    int neg;
 
     if (!lsdr_dsp_probe()) { xil_printf("blocco DSP non presente (bitstream senza catena DSP?)\r\n"); return; }
+    if (lsdr_rd(LSDR_DSP_BASE + DSP_REG_VERSION) < 4U) {
+        xil_printf("bitstream con DSP v%d: questo firmware vuole il PL 0.5 (DSP v4, FIR a 127 prese)\r\n",
+                   lsdr_rd(LSDR_DSP_BASE + DSP_REG_VERSION));
+        return;
+    }
     if (!lsdr_dsp_router_probe()) { xil_printf("bitstream DSP v1 senza router: serve il bitstream aggiornato\r\n"); return; }
     if (!g_dsp_init) {
         lsdr_dsp_read_cfg(&g_dsp);
         g_dsp_init = 1;
     }
     if (!lsdr_ad9363_ready() || dsp_fs(&fs) != XST_SUCCESS) fs = 0;
-    xil_printf("DSP (v%d). Comandi: s stato  n NCO  r decimazione+guadagno  f FIR  h semibanda  k canale\r\n"
-               "  e on/off  a APPLY (azzera anche le saturazioni)  c cattura  t preset prova col tono TX  q esci\r\n",
+    xil_printf("DSP (v%d). Comandi: s stato  r decimazione+guadagno  f FIR  h semibanda\r\n"
+               "  e on/off  a APPLY (azzera anche le saturazioni)  c cattura  t preset prova  q esci\r\n",
                lsdr_rd(LSDR_DSP_BASE + DSP_REG_VERSION));
     while (!quit) {
         xil_printf("DSP> ");
@@ -1202,12 +1199,6 @@ static void cmd_dsp(void)
             xil_printf("\r\nconfigurazione in attesa di APPLY:\r\n");
             dsp_print_cfg(&g_dsp, fs);
             dsp_status_line();
-            break;
-        case 'n':
-            if (fs == 0 && dsp_fs(&fs) != XST_SUCCESS) break;
-            if (ask_fixed("\r\nfrequenza NCO [Hz] (negativa ammessa, 3 decimali): ", 3, &v, &neg) != XST_SUCCESS) break;
-            g_dsp.nco_inc = lsdr_dsp_nco_inc(neg ? -(s64)v : (s64)v, fs);
-            xil_printf("inc 0x%08x = %d Hz\r\n", g_dsp.nco_inc, lsdr_dsp_nco_hz(g_dsp.nco_inc, fs));
             break;
         case 'r': {
             u32 r, g = 0;
@@ -1219,7 +1210,7 @@ static void cmd_dsp(void)
             break;
         }
         case 'f':
-            xil_printf("\r\nFIR: 0 passante  1 compensazione CIC (15 tap, banda 0..0,2 fs_out): ");
+            xil_printf("\r\nFIR: 0 passante  1 compensazione CIC (127 prese, banda 0..0,2 fs_out): ");
             if (con_readline(buf, sizeof(buf)) <= 0 || (buf[0] != '0' && buf[0] != '1') || buf[1]) { xil_printf("annullato\r\n"); break; }
             memcpy(g_dsp.coef, buf[0] == '1' ? lsdr_dsp_coef_comp : lsdr_dsp_coef_pass, sizeof(g_dsp.coef));
             g_dsp_fir = buf[0] - '0';
@@ -1228,10 +1219,6 @@ static void cmd_dsp(void)
         case 'h':
             g_dsp.hb ^= 1;
             xil_printf("\r\nsemibanda %s\r\n", g_dsp.hb ? "si" : "no");
-            break;
-        case 'k':
-            xil_printf("\r\n");
-            { int chn; if (ask_channel(&chn) == XST_SUCCESS) { g_dsp.ch = chn; xil_printf("canale CH%d\r\n", g_dsp.ch + 1); } }
             break;
         case 'e':
             g_dsp.en ^= 1;
@@ -1252,14 +1239,8 @@ static void cmd_dsp(void)
 }
 
 /* ------------------------------------------------------------------------ */
-/* FFT (PL): sotto-menu 'S'                                                  */
+/* Utilita' per lo streaming (PL 0.5: l'FFT e' passata al PC)               */
 /* ------------------------------------------------------------------------ */
-
-static lsdr_fft_cfg_t g_fft = { 10, 0, 0, 0, 4, DSP_SRC_OUT, LSDR_WIN_BH4, 8.6, 1.0, 1.0, LSDR_TR_LIVE, 1, 0 };
-static int32_t g_bi[8192], g_bq[8192];
-static double  g_pw[8192], g_tmp[8192];
-static u32     g_fft_last, g_tr_last;
-static uint16_t g_tr[8192];
 
 /* stampa x con 1 decimale (xil_printf non ha %f) */
 static void print_d1(double x)
@@ -1269,8 +1250,8 @@ static void print_d1(double x)
     xil_printf("%s%d.%d", v < 0 ? "-" : "", (int)(a / 10), (int)(a % 10));
 }
 
-/* frequenza di campionamento della sorgente scelta (0 se non nota) */
-static u32 fft_src_fs(int src)
+/* frequenza di campionamento della sorgente scelta del router (0 se non nota) */
+static u32 src_fs(int src)
 {
     lsdr_ad_status_t st;
     u32 fs, r, ctrl;
@@ -1285,284 +1266,19 @@ static u32 fft_src_fs(int src)
     }
 }
 
-/* bin (ordine naturale) della posizione di lettura p */
-static u32 fft_bin_of(u32 p) { return g_fft.shift_view ? (p ^ (1U << (g_fft.log2n - 1))) : p; }
-
-static s32 fft_bin_hz(u32 k, u32 fs)
-{
-    u32 n = 1U << g_fft.log2n;
-    s64 kk = (k < n / 2) ? (s64)k : (s64)k - (s64)n;
-    return (s32)((kk * (s64)fs) / (s64)n);
-}
-
-/* k-esimo elemento (0-based) di a[0..n-1] (quickselect, modifica a) */
-static double qselect(double *a, int n, int k)
-{
-    int lo = 0, hi = n - 1;
-    while (lo < hi) {
-        double p = a[(lo + hi) / 2];
-        int i = lo, j = hi;
-        while (i <= j) {
-            while (a[i] < p) i++;
-            while (a[j] > p) j--;
-            if (i <= j) { double t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; }
-        }
-        if (k <= j) hi = j; else if (k >= i) lo = i; else return a[k];
-    }
-    return a[k];
-}
-
-/* picchi (massimi locali) e rumore mediano di g_pw[0..n-1] */
-static void fft_report(u32 n, u32 f, u32 fs, const char *what)
-{
-    u32 k;
-    int t, top[5];
-    double med;
-
-    for (k = 0; k < n; k++) g_tmp[k] = g_pw[k];
-    med = qselect(g_tmp, (int)n, (int)n / 2);
-    for (t = 0; t < 5; t++) top[t] = -1;
-    for (k = 0; k < n; k++) {
-        double p = g_pw[k];
-        double l = g_pw[(k + n - 1) % n], r = g_pw[(k + 1) % n];
-        if (p < l || p < r) continue;              /* solo massimi locali */
-        for (t = 0; t < 5; t++) {
-            if (top[t] < 0 || p > g_pw[top[t]]) {
-                int u;
-                for (u = 4; u > t; u--) top[u] = top[u - 1];
-                top[t] = (int)k;
-                break;
-            }
-        }
-    }
-    xil_printf("%sblocco %d, N=%d, %s, fs sorgente %d Hz, RBW ", what, f, n, lsdr_win_name[g_fft.win], fs);
-    print_d1((double)fs / (double)n * g_fft.enbw);
-    xil_printf(" Hz%s\r\n", (lsdr_fft_status() & FFT_ST_SAT) ? "  SATURAZIONE: aumentare la scala 'o'" : "");
-    xil_printf("  rumore (mediana dei bin): "); print_d1(med); xil_printf(" dBFS/bin\r\n");
-    for (t = 0; t < 5 && top[t] >= 0; t++) {
-        u32 b = fft_bin_of((u32)top[t]);
-        xil_printf("  picco %d: pos %4d bin %4d  %9d Hz  ", t + 1, top[t], b, fft_bin_hz(b, fs));
-        print_d1(g_pw[top[t]]);
-        xil_printf(" dBFS\r\n");
-    }
-}
-
-static void fft_show(int dump)
-{
-    u32 n = 1U << g_fft.log2n, k, f, fs = fft_src_fs(g_fft.src);
-    int ret;
-
-    ret = lsdr_fft_read(&g_fft, g_fft_last, g_bi, g_bq, n, &f, 2000U);
-    if (ret != XST_SUCCESS) {
-        xil_printf("nessun blocco nuovo (FFT ferma o sorgente senza campioni? 'a' per applicare)\r\n");
-        return;
-    }
-    g_fft_last = lsdr_fft_frames();
-    for (k = 0; k < n; k++)
-        g_pw[k] = lsdr_fft_dbfs(&g_fft, g_bi[k], g_bq[k]);
-    fft_report(n, f, fs, "");
-    if (dump) {
-        for (k = 0; k < n && k < 32U; k++) {
-            xil_printf("%4d bin %4d  I=%11d Q=%11d  ", k, fft_bin_of(k), g_bi[k], g_bq[k]);
-            print_d1(g_pw[k]);
-            xil_printf(" dBFS\r\n");
-        }
-    }
-}
-
-/* traccia: lettura (dB calcolati nel PL), picchi e rumore */
-static void tr_show(void)
-{
-    u32 n = 1U << g_fft.log2n, k, f, fs = fft_src_fs(g_fft.src), st;
-    char what[80];
-
-    if (lsdr_fft_tr_read(&g_fft, g_tr_last, g_tr, n, &f, 3000U) != XST_SUCCESS) {
-        xil_printf("nessuna traccia nuova (FFT ferma? 'a' per applicare)\r\n");
-        return;
-    }
-    g_tr_last = lsdr_fft_tr_frames();
-    st = lsdr_fft_tr_status();
-    for (k = 0; k < n; k++)
-        g_pw[k] = lsdr_fft_tr_dbfs(&g_fft, g_tr[k]);
-    snprintf(what, sizeof(what), "traccia %s, n=%u%s, ", lsdr_tr_name[g_fft.tr_mode], (unsigned)(st & 0xFFFFU),
-             (st & FFT_TR_ST_DONE) ? " (misura completa)" : "");
-    fft_report(n, f, fs, what);
-}
-
-static void tr_print_cfg(void)
-{
-    u32 fs = fft_src_fs(g_fft.src), st = lsdr_fft_tr_status();
-    xil_printf("  traccia %s, K=%d%s", lsdr_tr_name[g_fft.tr_mode], g_fft.tr_k ? g_fft.tr_k : 1U,
-               g_fft.tr_stop ? ", stop a K" : "");
-    if (fs && (g_fft.tr_mode == LSDR_TR_PAVG || g_fft.tr_mode == LSDR_TR_LAVG)) {
-        xil_printf(", blocchi/s ");
-        print_d1((double)fs / (double)(1U << g_fft.log2n));
-        xil_printf(", VBW ~ ");
-        print_d1(lsdr_fft_k_to_vbw((double)fs, g_fft.log2n, g_fft.tr_k));
-        xil_printf(" Hz");
-    }
-    xil_printf("\r\n  stato traccia: n=%d%s, tracce pubblicate %d\r\n", st & 0xFFFFU,
-               (st & FFT_TR_ST_DONE) ? " (stop raggiunto)" : "", lsdr_fft_tr_frames());
-}
-
-static void tr_do_apply(void)
-{
-    int ret = lsdr_fft_tr_apply(&g_fft, 200U);
-    if (ret == XST_DEVICE_BLOCK_NOT_FOUND) { xil_printf("DATA_CLK assente (comando 'I')\r\n"); return; }
-    if (ret != XST_SUCCESS) { xil_printf("ripartenza traccia fallita (%d)\r\n", ret); return; }
-    g_tr_last = 0;
-    xil_printf("traccia ripartita: %s, K=%d%s\r\n", lsdr_tr_name[g_fft.tr_mode], g_fft.tr_k ? g_fft.tr_k : 1U,
-               g_fft.tr_stop ? ", stop a K" : "");
-}
-
-static void fft_print_cfg(void)
-{
-    xil_printf("  N=%d  finestra %s", 1 << g_fft.log2n, lsdr_win_name[g_fft.win]);
-    if (g_fft.win == LSDR_WIN_KAISER) { xil_printf(" (beta "); print_d1(g_fft.kaiser_beta); xil_printf(")"); }
-    xil_printf("  %s  %s  %s  scala 2^-%d  sorgente %d\r\n", g_fft.inverse ? "IFFT" : "FFT",
-               g_fft.single ? "blocco singolo" : "continuo", g_fft.shift_view ? "centrata" : "naturale",
-               g_fft.out_shift, g_fft.src);
-    xil_printf("  stato 0x%02x, blocchi %d\r\n", lsdr_fft_status(), lsdr_fft_frames());
-    if (lsdr_fft_has_trace()) tr_print_cfg();
-}
-
-static void fft_do_apply(void)
-{
-    int ret = lsdr_fft_apply(&g_fft, 200U);
-    if (ret == XST_DEVICE_BLOCK_NOT_FOUND) { xil_printf("DATA_CLK assente (comando 'I')\r\n"); return; }
-    if (ret != XST_SUCCESS) { xil_printf("APPLY fallita (%d)\r\n", ret); return; }
-    g_fft_last = 0;
-    g_tr_last = 0;
-    xil_printf("applicato: CG "); print_d1(20.0 * lsdr_fm_log10(g_fft.cg));
-    xil_printf(" dB, ENBW "); print_d1(g_fft.enbw * 100.0); xil_printf("/100 bin\r\n");
-}
-
-static void cmd_fft(void)
-{
-    char buf[24];
-    u32 v;
-    int quit = 0;
-
-    if (!lsdr_dsp_probe() || !lsdr_dsp_router_probe() || !lsdr_fft_probe()) {
-        xil_printf("FFT non presente (serve il bitstream con la FFT)\r\n");
-        return;
-    }
-    xil_printf("FFT. Comandi: s stato  n log2 N  w finestra  i FFT/IFFT  v lettura centrata  m modo  o scala\r\n"
-               "  p sorgente  a APPLY  l leggi (picchi e rumore)  d come l + primi 32 bin  t preset prova  x ferma  q esci\r\n"
-               "  traccia: r modo  k K medie  b VBW  c riparti  g leggi traccia (picchi e rumore)  u preset media\r\n");
-    if (!lsdr_fft_has_trace())
-        xil_printf("  (bitstream senza tracce: comandi r k b c g u non disponibili)\r\n");
-    while (!quit) {
-        xil_printf("FFT> ");
-        switch (con_getc()) {
-        case 's': xil_printf("\r\n"); fft_print_cfg(); break;
-        case 'n':
-            xil_printf("\r\nlog2 N (6..13): ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v < 6 || v > 13) { xil_printf("annullato\r\n"); break; }
-            g_fft.log2n = (int)v;
-            g_fft.out_shift = (int)v - 6;               /* tono a fondo scala senza saturazione */
-            xil_printf("N=%d, scala 2^-%d\r\n", 1 << v, g_fft.out_shift);
-            break;
-        case 'w':
-            xil_printf("\r\nfinestra: 0 rettangolare  1 Hann  2 Blackman-Harris  3 flat-top  4 Kaiser: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || buf[0] < '0' || buf[0] > '4' || buf[1]) { xil_printf("annullato\r\n"); break; }
-            g_fft.win = (lsdr_win_t)(buf[0] - '0');
-            if (g_fft.win == LSDR_WIN_KAISER) {
-                u64 b; int neg;
-                if (ask_fixed("beta (es. 8.6, 13 per -120 dB): ", 3, &b, &neg) == XST_SUCCESS && !neg)
-                    g_fft.kaiser_beta = (double)b / 1000.0;
-            }
-            xil_printf("finestra %s\r\n", lsdr_win_name[g_fft.win]);
-            break;
-        case 'i': g_fft.inverse ^= 1; xil_printf("\r\n%s\r\n", g_fft.inverse ? "IFFT" : "FFT"); break;
-        case 'v': g_fft.shift_view ^= 1; xil_printf("\r\nlettura %s\r\n", g_fft.shift_view ? "centrata" : "naturale"); break;
-        case 'm': g_fft.single ^= 1; xil_printf("\r\n%s\r\n", g_fft.single ? "blocco singolo" : "continuo"); break;
-        case 'o':
-            xil_printf("\r\nscala d'uscita 2^-k, k (0..15): ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v > 15) { xil_printf("annullato\r\n"); break; }
-            g_fft.out_shift = (int)v;
-            break;
-        case 'p':
-            xil_printf("\r\nsorgente: 1 RX CH1  2 RX CH2  3 mixer  4 CIC  5 FIR  6 finale: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v < 1 || v >= DSP_SRC_COUNT) { xil_printf("annullato\r\n"); break; }
-            g_fft.src = (int)v;
-            break;
-        case 'a': xil_printf("\r\n"); fft_do_apply(); break;
-        case 'l': xil_printf("\r\n"); fft_show(0); break;
-        case 'd': xil_printf("\r\n"); fft_show(1); break;
-        case 't':
-            xil_printf("\r\npreset: sorgente RX CH1 grezzo, N=1024, Blackman-Harris, continuo\r\n");
-            g_fft.src = DSP_SRC_RX1; g_fft.log2n = 10; g_fft.out_shift = 4; g_fft.win = LSDR_WIN_BH4;
-            g_fft.inverse = 0; g_fft.single = 0; g_fft.shift_view = 0;
-            fft_do_apply();
-            fft_show(0);
-            break;
-        case 'x': xil_printf("\r\nFFT ferma: "); print_result(lsdr_fft_stop()); break;
-        case 'r':
-            xil_printf("\r\nmodo traccia: 0 live  1 max hold  2 min hold  3 media di potenza  4 media logaritmica: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || buf[0] < '0' || buf[0] > '4' || buf[1]) { xil_printf("annullato\r\n"); break; }
-            g_fft.tr_mode = (lsdr_tr_mode_t)(buf[0] - '0');
-            xil_printf("stop dopo K blocchi? 0 = no (continua)  1 = si: ");
-            if (con_readline(buf, sizeof(buf)) > 0 && (buf[0] == '0' || buf[0] == '1') && !buf[1])
-                g_fft.tr_stop = buf[0] - '0';
-            if (lsdr_fft_has_trace()) tr_do_apply();
-            break;
-        case 'k':
-            xil_printf("\r\nK (1..65535, medie su 1/min(n,K)): ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v < 1 || v > 65535) { xil_printf("annullato\r\n"); break; }
-            g_fft.tr_k = v;
-            if (lsdr_fft_has_trace()) tr_do_apply();
-            break;
-        case 'b': {
-            u32 fs = fft_src_fs(g_fft.src);
-            u64 vb; int neg;
-            xil_printf("\r\n");
-            if (!fs) { xil_printf("fs della sorgente non nota (AD9363 non inizializzato?)\r\n"); break; }
-            if (ask_fixed("VBW [Hz]: ", 3, &vb, &neg) != XST_SUCCESS || neg || vb == 0) { xil_printf("annullato\r\n"); break; }
-            g_fft.tr_k = lsdr_fft_vbw_to_k((double)fs, g_fft.log2n, (double)vb / 1000.0);
-            if (g_fft.tr_mode != LSDR_TR_PAVG && g_fft.tr_mode != LSDR_TR_LAVG) g_fft.tr_mode = LSDR_TR_LAVG;
-            xil_printf("K=%d (VBW effettiva ", g_fft.tr_k);
-            print_d1(lsdr_fft_k_to_vbw((double)fs, g_fft.log2n, g_fft.tr_k));
-            xil_printf(" Hz), %s\r\n", lsdr_tr_name[g_fft.tr_mode]);
-            if (lsdr_fft_has_trace()) tr_do_apply();
-            break;
-        }
-        case 'c': xil_printf("\r\n"); if (lsdr_fft_has_trace()) tr_do_apply(); break;
-        case 'g': xil_printf("\r\n"); if (lsdr_fft_has_trace()) tr_show(); break;
-        case 'u':
-            xil_printf("\r\npreset: come 't' + media di potenza K=100 con stop\r\n");
-            g_fft.src = DSP_SRC_RX1; g_fft.log2n = 10; g_fft.out_shift = 4; g_fft.win = LSDR_WIN_BH4;
-            g_fft.inverse = 0; g_fft.single = 0; g_fft.shift_view = 0;
-            g_fft.tr_mode = LSDR_TR_PAVG; g_fft.tr_k = 100; g_fft.tr_stop = 1;
-            fft_do_apply();
-            if (lsdr_fft_has_trace()) {
-                u32 w;
-                for (w = 0; w < 3000U && !(lsdr_fft_tr_status() & FFT_TR_ST_DONE); w++)
-                    usleep(1000);                       /* attesa dei K blocchi della misura */
-                tr_show();
-            }
-            break;
-        case 'q': case 'Q': xil_printf("\r\n"); quit = 1; break;
-        case '\r': case '\n': xil_printf("\r\n"); break;
-        default: xil_printf("\r\n?\r\n"); break;
-        }
-    }
-}
-
 /* ------------------------------------------------------------------------ */
 /* Streaming verso la DDR (PL): sotto-menu 'Z'                              */
 /* ------------------------------------------------------------------------ */
 
 static lsdr_stream_cfg_t g_str = { 1, DSP_SRC_RX1, LSDR_IQ_16, 11, 10, 0, 1 };
-static const char *const str_fmt_name[3] = { "8+8 bit", "16+16 bit", "32+32 bit" };
+static const char *const str_fmt_name[4] = { "8+8 bit", "16+16 bit", "32+32 bit", "12+12 bit" };
 
-static u32 str_bps(void)                    /* byte/s attesi dei campioni I/Q */
+static u32 str_bps(void)                    /* byte/s attesi dei campioni I/Q, intestazioni comprese */
 {
-    u32 fs = fft_src_fs(g_str.src);
-    u32 b = (g_str.fmt == LSDR_IQ_8) ? 2U : (g_str.fmt == LSDR_IQ_16) ? 4U : 8U;
-    u32 spp = lsdr_stream_spp(&g_str);
+    u32 fs = src_fs(g_str.src);
+    u32 spp = lsdr_stream_spp(&g_str), pay = lsdr_stream_payload(&g_str);
     if (!g_str.iq_on || !fs) return 0;
-    return (u32)(((u64)fs * b * (spp * b + 32U)) / ((u64)spp * b));   /* con le intestazioni */
+    return (u32)(((u64)fs * (pay + 32U)) / spp);
 }
 
 static void str_print_cfg(void)
@@ -1572,10 +1288,10 @@ static void str_print_cfg(void)
     xil_printf("  I/Q %s: sorgente %d, %s, scorrimento %d, %d campioni per pacchetto", g_str.iq_on ? "si" : "no",
                g_str.src, str_fmt_name[g_str.fmt], g_str.shift, lsdr_stream_spp(&g_str));
     if (bps) { xil_printf(", flusso atteso "); print_d1((double)bps / 1e6); xil_printf(" MB/s"); }
-    xil_printf("\r\n  tracce %s (una ogni %d blocchi FFT)\r\n", g_str.tr_on ? "si" : "no", g_str.tr_decim);
+    xil_printf("\r\n");
     lsdr_stream_stat(&st);
-    xil_printf("  stato 0x%x, WP %d, RP %d, pacchetti %d (I/Q %d, tracce %d), persi I/Q %d, tracce %d\r\n",
-               st.status, st.wp, st.rp, st.pkts, st.iq_pkts, st.tr_pkts, st.iq_drop, st.tr_drop);
+    xil_printf("  stato 0x%x, WP %d, RP %d, pacchetti %d, persi %d\r\n", st.status, st.wp, st.rp, st.iq_pkts,
+               st.iq_drop);
 }
 
 static int str_start(void)
@@ -1593,8 +1309,8 @@ static void str_measure(u32 secs)
 {
     XTime t0, t1, tend;
     u32 rp = lsdr_stream_wp(), seq_exp = 0, spp = lsdr_stream_spp(&g_str);
-    u32 n_iq = 0, n_tr = 0, d_iq = 0, d_tr = 0, errs = 0, maxfill = 0, first = 1, peek = 0;
-    u32 ts_exp = 0, blk_exp = 0;
+    u32 n_iq = 0, d_iq = 0, errs = 0, maxfill = 0, first = 1, peek = 0;
+    u32 ts_exp = 0;
     u64 bytes = 0;
     s32 pk[8];
 
@@ -1626,20 +1342,26 @@ static void str_measure(u32 secs)
                 n_iq++;
                 if (!peek) {
                     int k;
-                    for (k = 0; k < 4; k++) {
-                        u64 w = *lsdr_stream_ptr(rp + 32U + 8U * (u32)k);
-                        if (g_str.fmt == LSDR_IQ_16) { pk[2 * k] = (s16)(w & 0xFFFF); pk[2 * k + 1] = (s16)((w >> 16) & 0xFFFF); }
-                        else if (g_str.fmt == LSDR_IQ_8) { pk[2 * k] = (s8)(w & 0xFF); pk[2 * k + 1] = (s8)((w >> 8) & 0xFF); }
-                        else { pk[2 * k] = (s32)(w & 0xFFFFFFFFULL); pk[2 * k + 1] = (s32)(w >> 32); }
+                    if (g_str.fmt == LSDR_IQ_12) {
+                        /* 4 campioni = 12 byte, campione k nei byte 3k..3k+2 = I[7:0], {Q[3:0], I[11:8]}, Q[11:4] */
+                        u8 by[16];
+                        u64 wa = *lsdr_stream_ptr(rp + 32U), wb = *lsdr_stream_ptr(rp + 40U);
+                        for (k = 0; k < 8; k++) { by[k] = (u8)(wa >> (8 * k)); by[8 + k] = (u8)(wb >> (8 * k)); }
+                        for (k = 0; k < 4; k++) {
+                            u32 v = (u32)by[3 * k] | ((u32)by[3 * k + 1] << 8) | ((u32)by[3 * k + 2] << 16);
+                            pk[2 * k]     = ((s32)(v << 20)) >> 20;
+                            pk[2 * k + 1] = ((s32)(v << 8)) >> 20;
+                        }
+                    } else {
+                        for (k = 0; k < 4; k++) {
+                            u64 w = *lsdr_stream_ptr(rp + 32U + 8U * (u32)k);
+                            if (g_str.fmt == LSDR_IQ_16) { pk[2 * k] = (s16)(w & 0xFFFF); pk[2 * k + 1] = (s16)((w >> 16) & 0xFFFF); }
+                            else if (g_str.fmt == LSDR_IQ_8) { pk[2 * k] = (s8)(w & 0xFF); pk[2 * k + 1] = (s8)((w >> 8) & 0xFF); }
+                            else { pk[2 * k] = (s32)(w & 0xFFFFFFFFULL); pk[2 * k + 1] = (s32)(w >> 32); }
+                        }
                     }
                     peek = 1;
                 }
-            } else if (typ == STR_PKT_TRACE) {
-                u32 blk = (u32)w2;
-                if (n_tr && blk != blk_exp + drops * g_str.tr_decim) errs++;
-                blk_exp = blk + g_str.tr_decim;
-                if (n_tr) d_tr += drops;
-                n_tr++;
             } else {
                 errs++;
             }
@@ -1653,7 +1375,7 @@ static void str_measure(u32 secs)
         double dt = (double)(t1 - t0) / (double)COUNTS_PER_SECOND;
         lsdr_stream_stat_t st;
         lsdr_stream_stat(&st);
-        xil_printf("in %d s: %d pacchetti I/Q (persi %d), %d tracce (perse %d), ", secs, n_iq, d_iq, n_tr, d_tr);
+        xil_printf("in %d s: %d pacchetti I/Q (persi %d), ", secs, n_iq, d_iq);
         print_d1((double)bytes / dt / 1e6);
         xil_printf(" MB/s, riempimento massimo %d KB, errori %d%s\r\n", maxfill / 1024U, errs,
                    (st.status & STR_ST_AXI_ERR) ? ", ERRORE AXI" : "");
@@ -1677,20 +1399,21 @@ static void cmd_stream(void)
         xil_printf("streaming verso il PC in corso: va fermato dal PC (STREAM_STOP) prima di usare questo menu\r\n");
         return;
     }
-    xil_printf("Streaming -> DDR. Comandi: s stato  p sorgente  f formato  w pacchetto  r tracce  a avvia  x ferma\r\n"
+    xil_printf("Streaming -> DDR. Comandi: s stato  p sorgente  f formato  w pacchetto  a avvia  x ferma\r\n"
                "  m misura (consumatore sul processore)  z preset prova  q esci\r\n");
     while (!quit) {
         xil_printf("STR> ");
         switch (con_getc()) {
         case 's': xil_printf("\r\n"); str_print_cfg(); break;
         case 'p':
-            xil_printf("\r\nsorgente I/Q: 0 nessuna  1 RX CH1  2 RX CH2  3 mixer  4 CIC  5 FIR  6 finale: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v >= DSP_SRC_COUNT) { xil_printf("annullato\r\n"); break; }
+            xil_printf("\r\nsorgente I/Q: 0 nessuna  1 RX grezzo  4 CIC  5 FIR  6 finale: ");
+            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v >= DSP_SRC_COUNT ||
+                v == DSP_SRC_RX2 || v == DSP_SRC_MIX) { xil_printf("annullato\r\n"); break; }
             g_str.src = (int)v; g_str.iq_on = (v != 0);
             break;
         case 'f':
-            xil_printf("\r\nformato: 0 = 8+8 bit  1 = 16+16 bit  2 = 32+32 bit: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || buf[0] < '0' || buf[0] > '2' || buf[1]) { xil_printf("annullato\r\n"); break; }
+            xil_printf("\r\nformato: 0 = 8+8 bit  1 = 16+16 bit  2 = 32+32 bit  3 = 12+12 bit impacchettato: ");
+            if (con_readline(buf, sizeof(buf)) <= 0 || buf[0] < '0' || buf[0] > '3' || buf[1]) { xil_printf("annullato\r\n"); break; }
             g_str.fmt = (lsdr_iq_fmt_t)(buf[0] - '0');
             if (g_str.fmt != LSDR_IQ_32) {
                 xil_printf("scorrimento a destra (0..23; sorgenti grezze x2048: 11 = valori a 12 bit): ");
@@ -1702,11 +1425,6 @@ static void cmd_stream(void)
             if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v < 6 || v > 10) { xil_printf("annullato\r\n"); break; }
             g_str.log2w = (int)v;
             break;
-        case 'r':
-            xil_printf("\r\ntracce: 0 = no, M >= 1 = una ogni M blocchi FFT: ");
-            if (con_readline(buf, sizeof(buf)) <= 0 || parse_dec(buf, &v) != XST_SUCCESS || v > 65535) { xil_printf("annullato\r\n"); break; }
-            g_str.tr_on = (v != 0); g_str.tr_decim = v ? v : 1U;
-            break;
         case 'a': xil_printf("\r\n"); str_start(); break;
         case 'x': xil_printf("\r\nstreaming fermo: "); print_result(lsdr_stream_stop(200U)); break;
         case 'm':
@@ -1715,8 +1433,8 @@ static void cmd_stream(void)
             str_measure(v);
             break;
         case 'z':
-            xil_printf("\r\npreset: RX CH1 grezzo, 16 bit, scorrimento 11, pacchetti da 8 KB, senza tracce, misura 2 s\r\n");
-            g_str.iq_on = 1; g_str.src = DSP_SRC_RX1; g_str.fmt = LSDR_IQ_16; g_str.shift = 11; g_str.log2w = 10;
+            xil_printf("\r\npreset: RX grezzo, 12+12 bit, scorrimento 11, pacchetti da 6 KB, misura 2 s\r\n");
+            g_str.iq_on = 1; g_str.src = DSP_SRC_RX1; g_str.fmt = LSDR_IQ_12; g_str.shift = 11; g_str.log2w = 10;
             g_str.tr_on = 0; g_str.tr_decim = 1;
             if (str_start() == XST_SUCCESS) { str_print_cfg(); str_measure(2U); }
             break;
@@ -1748,9 +1466,8 @@ static void print_help(void)
         "  y  sorgente TX            c  cattura + statistiche + picco\r\n"
         "  C  come 'c' + primi 32 campioni   L  loopback digitale TX->RX nel chip\r\n"
         "Catena DSP (PL):\r\n"
-        "  D  sotto-menu DSP: NCO, CIC, FIR, semibanda, APPLY, cattura, preset prova\r\n"
-        "  S  sotto-menu FFT: N, finestra, IFFT, sorgente, lettura picchi e rumore in dBFS\r\n"
-        "  Z  sotto-menu streaming -> DDR: sorgente, formato, tracce, misura del flusso\r\n"
+        "  D  sotto-menu DSP: CIC, FIR 127 prese, semibanda, APPLY, cattura, preset prova\r\n"
+        "  Z  sotto-menu streaming -> DDR: sorgente, formato (anche 12+12), misura del flusso\r\n"
         "Ethernet (canale verso PC, IP 192.168.50.2):\r\n"
         "  E  sotto-menu Ethernet: stato, contatori, ARP, ritardi RGMII\r\n"
         "     comandi dal PC: UDP porta 50000 (pc/lsdr/lsdr_net.py)\r\n"
@@ -1908,7 +1625,6 @@ int main(void)
 #endif
         case 'E': cmd_eth(); break;
         case 'D': cmd_dsp(); break;
-        case 'S': cmd_fft(); break;
         case 'Z': cmd_stream(); break;
         case 'X': cmd_fault_test(); break;
         case '\r': case '\n': break;

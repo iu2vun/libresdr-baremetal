@@ -1,17 +1,19 @@
 // lsdr_dsp.v - blocco DSP completo: registri (pagina 0x02000), router dei punti di prelievo
-// (pagina 0x03000), catena DDC (dominio l_clk), memoria di cattura (0x10000-0x1FFFF) e
-// attraversamento clk <-> l_clk.
+// (pagina 0x03000), catena di ricezione CIC -> FIR 127 prese -> semibanda (dominio l_clk), memoria di cattura
+// (0x10000-0x1FFFF), streaming verso la DDR e attraversamento clk <-> l_clk.
+// PL 0.5: NCO, mixer, FFT, IFFT e tracce tolti dal PL (li fa il PC sul flusso I/Q).
 //
 // Registri (offset nella pagina, accesso a 32 bit):
 //   0x000 ID        RO  0x44535030 "DSP0"
-//   0x004 VERSION   RO  0x00000003 (2: CAP_SRC sostituito dal router; 3: solo CH1, bit CTRL[2] ignorato)
-//   0x008 CAPS      RO  [7:0] tap FIR  [8] semibanda presente  [23:16] log2 profondita' cattura  [31:24] stadi CIC
+//   0x004 VERSION   RO  0x00000004 (2: CAP_SRC sostituito dal router; 3: solo CH1, bit CTRL[2] ignorato;
+//                       4: senza NCO e mixer, FIR simmetrico a 127 prese)
+//   0x008 CAPS      RO  [7:0] prese FIR  [8] semibanda presente  [9] NCO+mixer presente (0)  [10] FIR simmetrico
+//                       (si caricano (prese+1)/2 coefficienti)  [23:16] log2 profondita' cattura  [31:24] stadi CIC
 //   0x00C CTRL      RW  [0] abilita  [1] semibanda attivo  [2] (riservato: era il canale d'ingresso, ora sempre CH1)
 //   0x010 APPLY     WO  [0]=1: applica la configurazione (reset della catena, ricarica FIR, poi riparte se abilitata)
 //   0x014 STATUS    RO  [0] catena in funzione  [1] APPLY in corso  [4:2] saturazioni {semibanda, FIR, CIC} (persistenti
 //                       fino al prossimo APPLY)
-//   0x020 NCO_INC   RW  incremento di fase (f_nco = inc * fs / 2^32)
-//   0x024 NCO_POFF  RW  offset di fase
+//   0x020, 0x024    (liberi: erano NCO_INC e NCO_POFF; letti 0)
 //   0x028 CIC_RM1   RW  [12:0] R-1
 //   0x02C CIC_SH    RW  [6:0] shift di scala
 //   0x030 CIC_C     RW  [17:0] costante di scala
@@ -19,22 +21,23 @@
 //   0x044 CAP_LEN   RW  campioni (1..8192)
 //   0x048 (libero: era CAP_SRC; la sorgente della cattura e' DST_SEL_0 del router)
 //   0x04C CAP_STAT  RO  [0] cattura in corso
-//   0x080+4k COEF_k RW  coefficiente FIR k (k = 0..14), 18 bit con segno, Q2.16 (65536 = 1.0)
+//   0x080+4k COEF_k RW  coefficiente FIR k (k = 0..63), 18 bit con segno, Q2.16 (65536 = 1.0): h[k] vale per le
+//                       prese k e 126-k, h[63] e' la presa centrale. Al reset h[63] = 65536, gli altri 0.
 //   0xFF8, 0xFFC RO VERSION e CAPS (posizione comune a tutte le pagine, passo 6)
 // Memoria di cattura: campione n (0..8191) a 0x10000 + 8n = I (24 bit con segno, esteso a 32), +4 = Q.
 // Le modifiche ai registri di configurazione hanno effetto solo dopo APPLY.
 //
 // Router (pagina 0x03000):
 //   0x000 ID          RO  0x52545230 "RTR0"
-//   0x004 VERSION     RO  2  (2: sorgente 2 assente)
+//   0x004 VERSION     RO  3  (2: sorgente 2 assente; 3: sorgente 3 (mixer) e destinazione 1 (FFT) assenti)
 //   0x008 CAPS        RO  [4:0] numero sorgenti (7)  [10:8] numero destinazioni - 1 (7 = 8 posti)
 //   0x00C SRC_PRESENT RO  bit k = sorgente k presente
 //   0xFF8, 0xFFC      RO  VERSION e CAPS (posizione comune a tutte le pagine, passo 6)
-//   0x010 DST_PRESENT RO  bit d = destinazione d presente (0x7: cattura, FFT, streaming)
+//   0x010 DST_PRESENT RO  bit d = destinazione d presente (0x5: cattura, streaming)
 //   0x040+4d DST_SEL_d RW [4:0] sorgente della destinazione d (d = 0..7)
-// Sorgenti: 0 nessuna, 1 RX CH1 grezzo (x2048), 2 riservata (era RX CH2 grezzo), 3 uscita mixer,
-//           4 uscita CIC, 5 uscita FIR, 6 uscita finale. Destinazioni: 0 cattura (reset: 6),
-//           1 FFT (reset: 0, applicata con l'APPLY dell'FFT), 2 streaming (applicata con l'APPLY dello streaming).
+// Sorgenti: 0 nessuna, 1 RX CH1 grezzo (x2048), 2 riservata (era RX CH2 grezzo), 3 riservata (era l'uscita del
+//           mixer), 4 uscita CIC, 5 uscita FIR, 6 uscita finale. Destinazioni: 0 cattura (reset: 6),
+//           1 riservata (era l'FFT), 2 streaming (applicata con l'APPLY dello streaming).
 // La cattura legge DST_SEL_0 all'avvio (CAP_CTRL) e parte dopo lo svuotamento del router.
 `timescale 1ns / 1ps
 module lsdr_dsp (
@@ -64,28 +67,29 @@ module lsdr_dsp (
     input  wire        m_bvalid,
     output wire        m_bready
 );
-    localparam NTAPS = 15;
+    localparam NTAPS = 64;               // coefficienti distinti del FIR simmetrico (127 prese)
     localparam CAP_DEPTH = 8192;
 
     localparam NSRC = 7, NDST_SLOTS = 8;
+    // CAPS: stadi CIC, log2 profondita' cattura, [10] FIR simmetrico, [9] NCO+mixer assente, [8] semibanda, prese
+    localparam [31:0] DSP_CAPS = {8'd5, 8'd13, 5'd0, 1'b1, 1'b0, 1'b1, 8'd127};
     wire sel_reg = (bus_addr[18:12] == 7'h02);
     wire sel_rtr = (bus_addr[18:12] == 7'h03);
     wire sel_ram = (bus_addr[18:16] == 3'b001);
 
-    // risposte del blocco DSP/router (d_*) e dell'FFT (f_*)
+    // risposte del blocco DSP/router (d_*) e dello streaming (s_*)
     reg         d_ack;
     reg  [31:0] d_rdata;
-    wire        f_ack, s_ack;
-    wire [31:0] f_rdata, s_rdata;
-    assign bus_ack   = d_ack | f_ack | s_ack;
-    assign bus_rdata = f_ack ? f_rdata : s_ack ? s_rdata : d_rdata;
+    wire        s_ack;
+    wire [31:0] s_rdata;
+    assign bus_ack   = d_ack | s_ack;
+    assign bus_rdata = s_ack ? s_rdata : d_rdata;
     wire [9:0] idx = bus_addr[11:2];
 
     // ==================================================================
     // Dominio clk: registri
     // ==================================================================
     reg        r_en = 1'b0, r_hb = 1'b1, r_ch = 1'b0;
-    reg [31:0] r_inc = 32'd0, r_poff = 32'd0;
     reg [12:0] r_rm1 = 13'd0;
     reg [6:0]  r_sh = 7'd0;
     reg [17:0] r_c = 18'h20000;
@@ -96,7 +100,7 @@ module lsdr_dsp (
     integer i0;
     initial begin
         for (i0 = 0; i0 < NTAPS; i0 = i0 + 1) fir_c[i0] = 18'sd0;
-        fir_c[0] = 18'sd65536;
+        fir_c[NTAPS-1] = 18'sd65536;
         for (i0 = 0; i0 < NDST_SLOTS; i0 = i0 + 1) r_sel[i0] = 5'd0;
         r_sel[0] = 5'd6;
     end
@@ -123,10 +127,10 @@ module lsdr_dsp (
         if (!rstn) begin
             d_ack <= 1'b0; d_rdata <= 32'd0; ram_rd_pipe <= 2'b00;
             r_en <= 1'b0; r_hb <= 1'b1; r_ch <= 1'b0;
-            r_inc <= 32'd0; r_poff <= 32'd0; r_rm1 <= 13'd0; r_sh <= 7'd0; r_c <= 18'h20000;
+            r_rm1 <= 13'd0; r_sh <= 7'd0; r_c <= 18'h20000;
             r_len <= 14'd8192;
             for (i0 = 0; i0 < NDST_SLOTS; i0 = i0 + 1) r_sel[i0] <= (i0 == 0) ? 5'd6 : 5'd0;
-            for (i0 = 0; i0 < NTAPS; i0 = i0 + 1) fir_c[i0] <= (i0 == 0) ? 18'sd65536 : 18'sd0;
+            for (i0 = 0; i0 < NTAPS; i0 = i0 + 1) fir_c[i0] <= (i0 == NTAPS - 1) ? 18'sd65536 : 18'sd0;
         end else begin
             d_ack       <= 1'b0;
             ram_rd_pipe <= {ram_rd_pipe[0], 1'b0};
@@ -136,8 +140,6 @@ module lsdr_dsp (
                 case (idx)
                 10'h003: begin r_en <= bus_wdata[0]; r_hb <= bus_wdata[1]; r_ch <= bus_wdata[2]; end
                 10'h004: if (bus_wdata[0]) apply_tog <= ~apply_tog;
-                10'h008: r_inc  <= bus_wdata;
-                10'h009: r_poff <= bus_wdata;
                 10'h00A: r_rm1  <= bus_wdata[12:0];
                 10'h00B: r_sh   <= bus_wdata[6:0];
                 10'h00C: r_c    <= bus_wdata[17:0];
@@ -158,11 +160,11 @@ module lsdr_dsp (
                     d_ack <= 1'b1;
                     case (idx)
                     10'h000: d_rdata <= 32'h52545230;
-                    10'h001: d_rdata <= 32'h00000002;
+                    10'h001: d_rdata <= 32'h00000003;
                     10'h002: d_rdata <= {21'd0, 3'd7, 3'd0, 5'd7};       // NDST_SLOTS-1, NSRC
-                    10'h003: d_rdata <= ((32'd1 << NSRC) - 32'd1) & ~32'd4;   // sorgente 2 assente
-                    10'h004: d_rdata <= 32'h00000007;         // cattura, FFT, streaming
-                    10'h3FE: d_rdata <= 32'h00000002;
+                    10'h003: d_rdata <= ((32'd1 << NSRC) - 32'd1) & ~32'd12;  // sorgenti 2 e 3 assenti
+                    10'h004: d_rdata <= 32'h00000005;         // cattura, streaming
+                    10'h3FE: d_rdata <= 32'h00000003;
                     10'h3FF: d_rdata <= {21'd0, 3'd7, 3'd0, 5'd7};
                     default: d_rdata <= (idx >= 10'h010 && idx < 10'h010 + NDST_SLOTS) ?
                                           {27'd0, r_sel[idx[2:0]]} : 32'd0;
@@ -175,14 +177,12 @@ module lsdr_dsp (
                     d_ack <= 1'b1;
                     case (idx)
                     10'h000: d_rdata <= 32'h44535030;
-                    10'h001: d_rdata <= 32'h00000003;
-                    10'h002: d_rdata <= {8'd5, 8'd13, 7'd0, 1'b1, 8'd15};
-                    10'h3FE: d_rdata <= 32'h00000003;
-                    10'h3FF: d_rdata <= {8'd5, 8'd13, 7'd0, 1'b1, 8'd15};
+                    10'h001: d_rdata <= 32'h00000004;
+                    10'h002: d_rdata <= DSP_CAPS;
+                    10'h3FE: d_rdata <= 32'h00000004;
+                    10'h3FF: d_rdata <= DSP_CAPS;
                     10'h003: d_rdata <= {29'd0, r_ch, r_hb, r_en};
                     10'h005: d_rdata <= {27'd0, st_s[4:2], apply_busy, st_s[0]};
-                    10'h008: d_rdata <= r_inc;
-                    10'h009: d_rdata <= r_poff;
                     10'h00A: d_rdata <= {19'd0, r_rm1};
                     10'h00B: d_rdata <= {25'd0, r_sh};
                     10'h00C: d_rdata <= {14'd0, r_c};
@@ -212,7 +212,6 @@ module lsdr_dsp (
     reg        apply_seen = 1'b0, arm_seen = 1'b0;
     reg        apply_done_tog = 1'b0, cap_done_tog = 1'b0;
     reg        l_en = 1'b0, l_hb = 1'b1, l_ch = 1'b0;
-    reg [31:0] l_inc = 32'd0, l_poff = 32'd0;
     reg [12:0] l_rm1 = 13'd0;
     reg [6:0]  l_sh = 7'd0;
     reg [17:0] l_c = 18'h20000;
@@ -232,8 +231,8 @@ module lsdr_dsp (
     assign l_ovf        = ovf_sticky;
 
     wire [2:0] ddc_ovf;
-    wire        o_v, m_v, c_v, f_v;
-    wire signed [23:0] o_i, o_q, m_i, m_q, c_i, c_q, f_i, f_q;
+    wire        o_v, c_v, f_v;
+    wire signed [23:0] o_i, o_q, c_i, c_q, f_i, f_q;
 
     always @(posedge l_clk) begin
         apply_s <= {apply_s[1:0], apply_tog};
@@ -244,7 +243,7 @@ module lsdr_dsp (
         2'd0: if (apply_s[2] != apply_seen) begin            // nuova configurazione
                   apply_seen <= apply_s[2];
                   l_en <= r_en; l_hb <= r_hb; l_ch <= r_ch;
-                  l_inc <= r_inc; l_poff <= r_poff; l_rm1 <= r_rm1; l_sh <= r_sh; l_c <= r_c;
+                  l_rm1 <= r_rm1; l_sh <= r_sh; l_c <= r_c;
                   ddc_rstn <= 1'b0;
                   ovf_sticky <= 3'd0;
                   for (i1 = 0; i1 < NTAPS; i1 = i1 + 1) lc[i1] <= fir_c[i1];
@@ -276,21 +275,19 @@ module lsdr_dsp (
 
     lsdr_dsp_ddc i_ddc (
         .clk(l_clk), .rstn(ddc_rstn),
-        .cfg_nco_inc(l_inc), .cfg_nco_poff(l_poff),
         .cfg_cic_rm1(l_rm1), .cfg_cic_sh(l_sh), .cfg_cic_c(l_c),
         .cfg_hb_en(l_hb),
         .cfg_fir_we(fir_we), .cfg_fir_addr(fir_addr), .cfg_fir_data(fir_data),
         .in_valid(rx_valid),
         .in_i(rx1_i), .in_q(rx1_q),
         .out_valid(o_v), .out_i(o_i), .out_q(o_q),
-        .mix_valid(m_v), .mix_i(m_i), .mix_q(m_q),
         .cic_valid(c_v), .cic_i(c_i), .cic_q(c_q),
         .fir_valid(f_v), .fir_i(f_i), .fir_q(f_q),
         .ovf(ddc_ovf)
     );
 
     // ---------------- router ----------------
-    // RX grezzi portati a 24 bit con la scala dell'uscita del mixer (x2048), registrati
+    // RX grezzi portati a 24 bit (x2048, la stessa scala dell'ingresso del CIC), registrati
     reg        raw_v = 1'b0;
     reg [47:0] raw1 = 48'd0;
     always @(posedge l_clk) begin
@@ -299,53 +296,19 @@ module lsdr_dsp (
     end
 
     reg  [4:0]  l_sel0 = 5'd6;
-    wire [4:0]  l_sel1, l_sel2;
-    wire        rt_v, ft_v, st_v2;
-    wire [47:0] rt_d, ft_d, st_d2;
-    lsdr_route #(.NSRC(NSRC), .NDST(3)) i_route (
+    wire [4:0]  l_sel2;
+    wire        rt_v, st_v2;
+    wire [47:0] rt_d, st_d2;
+    lsdr_route #(.NSRC(NSRC), .NDST(2)) i_route (
         .clk       (l_clk),
-        .src_valid ({o_v, f_v, c_v, m_v, 1'b0, raw_v, 1'b0}),
-        .src_data  ({o_i, o_q, f_i, f_q, c_i, c_q, m_i, m_q, 48'd0, raw1, 48'd0}),
-        .sel       ({l_sel2, l_sel1, l_sel0}),
-        .dst_valid ({st_v2, ft_v, rt_v}),
-        .dst_data  ({st_d2, ft_d, rt_d})
+        .src_valid ({o_v, f_v, c_v, 1'b0, 1'b0, raw_v, 1'b0}),
+        .src_data  ({o_i, o_q, f_i, f_q, c_i, c_q, 48'd0, 48'd0, raw1, 48'd0}),
+        .sel       ({l_sel2, l_sel0}),
+        .dst_valid ({st_v2, rt_v}),
+        .dst_data  ({st_d2, rt_d})
     );
 
-    // ---------------- FFT (destinazione 1) ----------------
-    wire        fclk, fce, tr_v, tr_first, tr_last;
-    wire [12:0] tr_ad;
-    wire [15:0] tr_d, tr_n;
-    wire [2:0]  tr_mode;
-    wire [31:0] tr_blk;
-    wire [3:0]  tr_l2n;
-    lsdr_fft i_fft (
-        .clk       (clk),
-        .rstn      (rstn),
-        .bus_addr  (bus_addr),
-        .bus_wdata (bus_wdata),
-        .bus_wr    (bus_wr),
-        .bus_rd    (bus_rd),
-        .bus_ack   (f_ack),
-        .bus_rdata (f_rdata),
-        .rsel      (r_sel[1]),
-        .l_rsel    (l_sel1),
-        .l_clk     (l_clk),
-        .s_valid   (ft_v),
-        .s_data    (ft_d),
-        .fclk_o    (fclk),
-        .fce_o     (fce),
-        .st_v      (tr_v),
-        .st_first  (tr_first),
-        .st_last   (tr_last),
-        .st_ad     (tr_ad),
-        .st_d      (tr_d),
-        .st_n      (tr_n),
-        .st_mode   (tr_mode),
-        .st_blk    (tr_blk),
-        .st_l2n    (tr_l2n)
-    );
-
-    // ---------------- streaming (destinazione 2 e tracce) ----------------
+    // ---------------- streaming (destinazione 2) ----------------
     lsdr_stream i_stream (
         .clk       (clk),
         .rstn      (rstn),
@@ -360,17 +323,6 @@ module lsdr_dsp (
         .l_clk     (l_clk),
         .s_valid   (st_v2),
         .s_data    (st_d2),
-        .fclk      (fclk),
-        .fce       (fce),
-        .t_v       (tr_v),
-        .t_first   (tr_first),
-        .t_last    (tr_last),
-        .t_ad      (tr_ad),
-        .t_d       (tr_d),
-        .t_n       (tr_n),
-        .t_mode    (tr_mode),
-        .t_blk     (tr_blk),
-        .t_l2n     (tr_l2n),
         .m_awaddr  (m_awaddr),
         .m_awlen   (m_awlen),
         .m_awvalid (m_awvalid),

@@ -178,7 +178,7 @@ connect_bd_net [get_bd_pins sys_rstgen/peripheral_aresetn] \
     [get_bd_pins axi_ic/M00_ARESETN] \
     [get_bd_ports sys_rstn]
 
-# Bus registri PL: 0x43C0_0000, 512 KB (registri, memorie di cattura, uscita FFT)
+# Bus registri PL: 0x43C0_0000, 512 KB (registri e memorie di cattura; PL 0.5: niente FFT)
 assign_bd_address -offset 0x43C00000 -range 512K \
     -target_address_space [get_bd_addr_spaces sys_ps7/Data] \
     [get_bd_addr_segs M_AXI_LSDR/Reg] -force

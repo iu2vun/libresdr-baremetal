@@ -4,11 +4,14 @@
 
 ```
 hw/
-  rtl/       lsdr_top.v, lsdr_base.v, lsdr_spi_ad9363.v, lsdr_spi_dac5311.v, lsdr_freqmeter.v
+  rtl/       lsdr_top.v, lsdr_base.v, lsdr_adif*.v, lsdr_dsp*.v, lsdr_route.v, lsdr_stream.v, lsdr_duc.v, lsdr_tx.v, ...
   constr/    libresdr.xdc
   scripts/   build.tcl
-  sim/       tb_lsdr_base.v (Icarus Verilog)
+  sim/       testbench Icarus Verilog + check_*.py (modelli bit-exact)
+  old/       blocchi tolti dal PL 0.5 (FFT, tracce, mixer RX): non fanno parte della build
 ```
+
+Versione corrente: **PL 0.5** (firmware 0.17).
 
 ### Build
 
@@ -18,7 +21,7 @@ Dalla cartella `fw/hw`:
 vivado -mode batch -source scripts/build.tcl
 ```
 
-Su Windows prima si apre il prompt `Vivado 2022.2 Tcl Shell`, oppure si esegue `settings64.bat`.
+Su Windows prima si apre il prompt `Vivado 2022.2 Tcl Shell`, oppure si esegue `settings64.bat` (in PowerShell: `. .\xenv.ps1` dalla radice del repository).
 
 Output in `hw/out/`:
 
@@ -42,6 +45,25 @@ iverilog -g2005 -o tb ../tb_lsdr_base.v ../../rtl/lsdr_base.v ../../rtl/lsdr_spi
          ../../rtl/lsdr_spi_dac5311.v ../../rtl/lsdr_freqmeter.v
 vvp tb
 ```
+
+## sw/ — firmware (Vitis 2022.2)
+
+Dalla radice del repository, con l'ambiente Xilinx caricato:
+
+```
+xsct fw/sw/scripts/build_fw.tcl
+```
+
+Crea in `fw/sw/build` la piattaforma dall'`.xsa` e l'applicazione `lsdr_bringup` (sorgenti in `fw/sw/ws/lsdr_bringup/src`), poi compila. ELF: `fw/sw/build/lsdr_bringup/Debug/lsdr_bringup.elf`.
+
+Caricamento via JTAG (programma la PL con `libresdr_base.bit`, esegue `ps7_init` e avvia l'ELF):
+
+```
+xsct
+xsct% source <radice>/fw/sw/scripts/run_bringup.tcl
+```
+
+Console seriale a 115200 8N1; sul banner compaiono versione e data di build. Con la scheda collegata in Ethernet, `py pc/lsdr/lsdr_net.py map` deve riportare `firmware 0.17, PL 0.5` e 8 voci.
 
 ### Configurazione PS7
 

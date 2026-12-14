@@ -1,6 +1,6 @@
 # timing_blocks.tcl - percorso peggiore (completo) per ciascun blocco che non chiude.
 # Uso: nella stessa Tcl Shell dove hai gia' lanciato build.tcl (design in memoria):
-#   cd D:/lsdr/fw/hw
+#   cd C:/Users/Riccardo/Documents/Code/libresdr-baremetal-main/fw/hw
 #   source scripts/timing_blocks.tcl
 # Scrive out/timing_blocks.txt
 set script_dir [file dirname [file normalize [info script]]]

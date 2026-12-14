@@ -5,15 +5,13 @@
 //   0x43C0_0000 + 0x01000  lsdr_adif  (interfaccia dati LVDS AD9363)
 //   0x43C0_0000 + 0x02000  lsdr_dsp   (registri catena DSP)
 //   0x43C0_0000 + 0x03000  lsdr_dsp   (router dei punti di prelievo)
-//   0x43C0_0000 + 0x04000  lsdr_dsp   (registri FFT e tracce)
 //   0x43C0_0000 + 0x05000  lsdr_dsp   (registri streaming)
 //   0x43C0_0000 + 0x06000  lsdr_tx    (TX: sorgenti e DUC)
 //   0x43C0_0000 + 0x10000  lsdr_dsp   (memoria di cattura DSP, 64 KB)
 //   0x43C0_0000 + 0x20000  lsdr_adif  (memoria di cattura RX, 128 KB)
-//   0x43C0_0000 + 0x40000  lsdr_dsp   (ultimo blocco FFT completo, 64 KB)
-//   0x43C0_0000 + 0x50000  lsdr_dsp   (traccia pubblicata, 16 KB)
 // Finestra AXI 512 KB (bus a 19 bit).
 // Streaming: lsdr_stream scrive i pacchetti in DDR tramite S_AXI_HP0 (AXI3 64 bit, sys_clk).
+// PL 0.5: catena RX = CIC -> FIR 127 prese -> semibanda; NCO, mixer, FFT, IFFT e tracce passati al PC.
 
 `timescale 1ns / 1ps
 
@@ -270,9 +268,9 @@ module lsdr_top (
     // decodifica pagine
     wire sel_base = (bus_addr[18:12] == 7'h00);
     wire sel_adif = (bus_addr[18:12] == 7'h01) | (bus_addr[18:17] == 2'b01);
-    wire sel_dsp  = (bus_addr[18:12] == 7'h02) | (bus_addr[18:12] == 7'h03) | (bus_addr[18:12] == 7'h04) |
-                    (bus_addr[18:12] == 7'h05) |
-                    (bus_addr[18:16] == 3'b001) | (bus_addr[18:16] == 3'b100) | (bus_addr[18:16] == 3'b101);
+    // PL 0.5: le pagine 0x04000 (FFT), 0x40000 e 0x50000 (uscita FFT e tracce) non esistono piu' (DEADBEEF)
+    wire sel_dsp  = (bus_addr[18:12] == 7'h02) | (bus_addr[18:12] == 7'h03) | (bus_addr[18:12] == 7'h05) |
+                    (bus_addr[18:16] == 3'b001);
     wire sel_tx   = (bus_addr[18:12] == 7'h06);
     wire sel_none = ~(sel_base | sel_adif | sel_dsp | sel_tx);
 
@@ -295,18 +293,15 @@ module lsdr_top (
     // ------------------------------------------------------------------
     // Mappa dei blocchi (passo 6): voce = {etichetta, tipo (1 registri, 2 memoria), dimensione, offset}.
     // Le pagine di registri hanno ID a 0x000, VERSION a 0xFF8, CAPS a 0xFFC.
-    localparam integer DIR_N = 11;
+    localparam integer DIR_N = 8;
     localparam [16*128-1:0] DIR = {
-        {5{128'd0}},
+        {8{128'd0}},
         {"TXD0", 32'd1, 32'h0000_1000, 32'h0000_6000},   // TX: sorgenti e DUC
-        {"TRAC", 32'd2, 32'h0000_4000, 32'h0005_0000},   // traccia FFT in dB (lettura dai registri)
-        {"FFTO", 32'd2, 32'h0001_0000, 32'h0004_0000},   // uscita complessa FFT
         {"CAPA", 32'd2, 32'h0000_8000, 32'h0002_0000},   // cattura ADIF (RX grezzo, CH1)
         {"CAPD", 32'd2, 32'h0001_0000, 32'h0001_0000},   // cattura del router
         {"STR0", 32'd1, 32'h0000_1000, 32'h0000_5000},   // streaming verso la DDR
-        {"FFT0", 32'd1, 32'h0000_1000, 32'h0000_4000},   // FFT e tracce
         {"RTR0", 32'd1, 32'h0000_1000, 32'h0000_3000},   // router dei punti di prelievo
-        {"DSP0", 32'd1, 32'h0000_1000, 32'h0000_2000},   // DDC e cattura
+        {"DSP0", 32'd1, 32'h0000_1000, 32'h0000_2000},   // CIC, FIR 127 prese, semibanda e cattura
         {"ADIF", 32'd1, 32'h0000_1000, 32'h0000_1000},   // interfaccia LVDS AD9363 e sorgenti TX di prova
         {"LSDR", 32'd1, 32'h0000_1000, 32'h0000_0000}    // registri base e mappa
     };
@@ -315,7 +310,7 @@ module lsdr_top (
         .DIR_N     (DIR_N),
         .DIR       (DIR),
         .VER_MAJOR (16'd0),
-        .VER_MINOR (16'd4),
+        .VER_MINOR (16'd5),
         .BUILD_TS  (`LSDR_BUILD_TS)
     ) i_base (
         .clk         (sys_clk),
@@ -416,7 +411,7 @@ module lsdr_top (
     );
 
     // ------------------------------------------------------------------
-    // Catena DSP (registri, DDC, cattura)
+    // Catena DSP (registri, CIC/FIR/semibanda, router, cattura, streaming)
     // ------------------------------------------------------------------
     lsdr_dsp i_dsp (
         .clk       (sys_clk),

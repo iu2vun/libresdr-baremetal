@@ -8,3 +8,12 @@ dist/
 .env
 .idea/
 .vscode/
+.Xil/
+*.jou
+fw/hw/out/
+fw/hw/build/
+fw/sw/build/
+# pacchetto di aggiornamento e resoconto di lavoro (non fanno parte del progetto)
+lsdr_pl05/
+lsdr_pl05.zip
+LibreSDR_resoconto_*.md

@@ -94,11 +94,8 @@ module tb_lsdr_top;
 
     localparam A_BASE = 32'h0000_0000, A_ADIF = 32'h0000_1000, A_CAP = 32'h0002_0000,
                A_DSP = 32'h0000_2000, A_DCAP = 32'h0001_0000;
-    localparam DSP_INC = 32'h0400_0000;
     integer si_d, sq_d, sdc_i, sdc_q, dsp_ok;
-    reg signed [63:0] mag2, fmax, fsum;
-    integer fbin, tval;
-    real texp;
+    reg signed [63:0] mag2;
 
     reg [31:0] r, r2;
     integer n, nz, same;
@@ -115,22 +112,25 @@ module tb_lsdr_top;
         axi_read(32'h0000_7000, r);     check("unmapped", r, 32'hDEADBEEF);
 
         // ---- mappa dei blocchi (passo 6) ----
-        axi_read(A_BASE + 32'h0F0, r);  check("DIR_COUNT", r, 11);
-        axi_read(A_BASE + 32'h100 + 16*4 + 12, r);  check("DIR[4] etichetta", r, 32'h46465430);   // "FFT0"
-        axi_read(A_BASE + 32'h100 + 16*4, r);       check("DIR[4] offset", r, 32'h4000);
-        axi_read(A_BASE + 32'h100 + 16*8 + 4, r);   check("DIR[8] dimensione", r, 32'h10000);
-        axi_read(A_BASE + 32'h100 + 16*9 + 8, r);   check("DIR[9] tipo", r, 2);
-        axi_read(A_BASE + 32'h100 + 16*10 + 12, r); check("DIR[10] etichetta", r, 32'h54584430);   // "TXD0"
-        axi_read(A_BASE + 32'h100 + 16*11, r);      check("DIR[11] assente", r, 32'hDEADBEEF);
+        // PL 0.5: 8 voci (FFT0, FFTO, TRAC tolte)
+        axi_read(A_BASE + 32'h0F0, r);  check("DIR_COUNT", r, 8);
+        axi_read(A_BASE + 32'h100 + 16*4 + 12, r);  check("DIR[4] etichetta", r, 32'h53545230);   // "STR0"
+        axi_read(A_BASE + 32'h100 + 16*4, r);       check("DIR[4] offset", r, 32'h5000);
+        axi_read(A_BASE + 32'h100 + 16*5 + 4, r);   check("DIR[5] dimensione", r, 32'h10000);    // CAPD
+        axi_read(A_BASE + 32'h100 + 16*6 + 8, r);   check("DIR[6] tipo", r, 2);                  // CAPA
+        axi_read(A_BASE + 32'h100 + 16*7 + 12, r);  check("DIR[7] etichetta", r, 32'h54584430);   // "TXD0"
+        axi_read(A_BASE + 32'h100 + 16*8, r);       check("DIR[8] assente", r, 32'hDEADBEEF);
         axi_read(32'h0000_6000, r);    check("TX ID", r, 32'h54584430);
-        axi_read(A_BASE + 32'hFF8, r);  check("base VERSION", r, 32'h00000004);
+        axi_read(A_BASE + 32'hFF8, r);  check("base VERSION", r, 32'h00000005);
         axi_read(A_ADIF + 32'hFF8, r);  check("ADIF VERSION", r, 3);
         axi_read(A_ADIF + 32'hFFC, r);  check("ADIF CAPS", r, 32'h00010C7F);
-        axi_read(A_DSP + 32'hFF8, r);   check("DSP VERSION", r, 3);
-        axi_read(A_DSP + 32'h1FF8, r);  check("RTR VERSION", r, 2);
-        axi_read(A_DSP + 32'h2FF8, r);  check("FFT VERSION", r, 3);
-        axi_read(A_DSP + 32'h3FF8, r);  check("STR VERSION", r, 2);
-        axi_read(A_DSP + 32'h3FFC, r);  check("STR CAPS", r, 32'h001CA677);
+        axi_read(A_DSP + 32'hFF8, r);   check("DSP VERSION", r, 4);
+        axi_read(A_DSP + 32'hFFC, r);   check("DSP CAPS", r, 32'h050D057F);
+        axi_read(A_DSP + 32'h1FF8, r);  check("RTR VERSION", r, 3);
+        axi_read(A_DSP + 32'h2FF8, r);  check("pagina FFT assente", r, 32'hDEADBEEF);
+        axi_read(32'h0004_0000, r);     check("uscita FFT assente", r, 32'hDEADBEEF);
+        axi_read(A_DSP + 32'h3FF8, r);  check("STR VERSION", r, 3);
+        axi_read(A_DSP + 32'h3FFC, r);  check("STR CAPS", r, 32'h001CA6F1);
 
         // DATA_CLK 250 MHz -> 250000 kHz (misura 1 ms: attesa 1.2 ms)
         #1_200_000;
@@ -185,14 +185,15 @@ module tb_lsdr_top;
         if (nz < 100) begin $display("FAIL tono assente"); errors = errors + 1; end
         if (same < 60) begin $display("FAIL periodicita tono"); errors = errors + 1; end
 
-        // ---- catena DSP: il tono TX (fs/64) viene portato in continua dall'NCO ----
+        // ---- catena DSP senza NCO (PL 0.5): R = 1, FIR passante (presa centrale), semibanda spento: il tono TX
+        // fs/64 deve uscire uguale all'ingresso x2048, ritardato; |I + jQ| = 1500*2048 su ogni campione ----
         axi_read(A_DSP + 32'h000, r);  check("dsp ID", r, 32'h44535030);
-        axi_write(A_DSP + 32'h00C, 32'h1);            // abilita, semibanda spento, CH1
-        axi_write(A_DSP + 32'h020, DSP_INC);          // NCO = fs/64
-        axi_write(A_DSP + 32'h028, 32'd3);            // R = 4
-        axi_write(A_DSP + 32'h02C, 32'd10);           // sh
+        axi_write(A_DSP + 32'h00C, 32'h1);            // abilita, semibanda spento
+        axi_write(A_DSP + 32'h028, 32'd0);            // R = 1
+        axi_write(A_DSP + 32'h02C, 32'd0);            // sh
         axi_write(A_DSP + 32'h030, 32'd131072);       // C
         axi_write(A_DSP + 32'h044, 32'd16);           // 16 campioni
+        axi_read(A_DSP + 32'h17C, r);  check("FIR h[63] al reset", r, 32'd65536);
         axi_read(A_DSP + 32'h1000, r); check("router ID", r, 32'h52545230);
         axi_write(A_DSP + 32'h1040, 32'd6);           // router: cattura <- uscita finale
         axi_write(A_DSP + 32'h010, 32'h1);            // APPLY
@@ -210,51 +211,13 @@ module tb_lsdr_top;
             mag2 = si_d; mag2 = mag2 * mag2 + $signed(sq_d) * $signed(sq_d);
             if (n >= 8) begin
                 if (n == 8) begin sdc_i = si_d; sdc_q = sq_d; end
-                // continua: ampiezza 1500*2048 = 3.07e6, campioni costanti
-                if ((si_d - sdc_i) < 20000 && (sdc_i - si_d) < 20000 && (sq_d - sdc_q) < 20000 && (sdc_q - sq_d) < 20000
-                    && (mag2 > 64'sd8_800_000_000_000) && (mag2 < 64'sd10_400_000_000_000))
+                // tono: ampiezza 1500*2048 = 3.07e6 su ogni campione (|.|^2 = 9.44e12)
+                if ((mag2 > 64'sd8_800_000_000_000) && (mag2 < 64'sd10_400_000_000_000))
                     dsp_ok = dsp_ok + 1;
             end
         end
-        $display("DSP campioni in continua con ampiezza attesa: %0d/8", dsp_ok);
+        $display("DSP campioni del tono con ampiezza attesa: %0d/8", dsp_ok);
         if (dsp_ok < 8) begin $display("FAIL catena DSP"); errors = errors + 1; end
-
-        // ---- FFT (destinazione 1 del router): RX CH1 grezzo, N = 64, il tono fs/64 cade nel bin 1 ----
-        axi_read(A_DSP + 32'h2000, r); check("FFT ID", r, 32'h46465430);
-        axi_write(A_DSP + 32'h1044, 32'd1);           // router: FFT <- RX CH1 grezzo
-        axi_write(A_DSP + 32'h2018, 32'd6);           // log2 N
-        axi_write(A_DSP + 32'h201C, 32'd0);           // scala
-        axi_write(A_DSP + 32'h200C, 32'h1);           // abilita, rettangolare
-        axi_write(A_DSP + 32'h2010, 32'h1);           // APPLY
-        r = 2; n = 0;
-        while (r[1] && n < 100) begin axi_read(A_DSP + 32'h2014, r); n = n + 1; end
-        r = 0; n = 0;
-        while (r < 2 && n < 400) begin #2_000; axi_read(A_DSP + 32'h2020, r); n = n + 1; end
-        $display("FFT blocchi = %0d", r);
-        axi_write(A_DSP + 32'h200C, 32'h21);          // HOLD
-        r = 0; while (!r[3]) axi_read(A_DSP + 32'h2014, r);
-        fbin = -1; fmax = 0; fsum = 0;
-        for (n = 0; n < 64; n = n + 1) begin
-            axi_read(32'h0004_0000 + 8*n, r); axi_read(32'h0004_0000 + 8*n + 4, r2);
-            mag2 = $signed(r); mag2 = mag2 * mag2 + $signed(r2) * $signed(r2);
-            if (mag2 > fmax) begin fmax = mag2; fbin = n; end
-            fsum = fsum + mag2;
-        end
-        // traccia (live): dB del bin di picco, 1/256 dB, parola = {bin dispari, bin pari}
-        axi_read(32'h0005_0000 + 4 * (fbin / 2), r);
-        tval = (fbin % 2) ? r[31:16] : r[15:0];
-        texp = 2560.0 * $log10(1.0 * fmax);
-        $display("traccia: bin %0d = %0d (atteso %0.1f) = %0.3f dB", fbin, tval, texp, tval / 256.0);
-        if (tval < texp - 1.0 || tval > texp + 1.0) begin
-            $display("FAIL traccia"); errors = errors + 1;
-        end else $display("ok   traccia FFT in dB");
-        axi_write(A_DSP + 32'h200C, 32'h1);
-        // |X| atteso = 1500 * 2048 * 64 = 196608000 (|X|^2 = 3.87e16)
-        $display("FFT picco nel bin %0d, |X|^2 = %0d, resto %0d", fbin, fmax, fsum - fmax);
-        if (!((fbin == 1 || fbin == 63) && fmax > 64'sd36_000_000_000_000_000 && fmax < 64'sd41_000_000_000_000_000
-              && (fsum - fmax) < (fmax >>> 20))) begin
-            $display("FAIL FFT"); errors = errors + 1;
-        end else $display("ok   FFT: tono nel bin atteso con l'ampiezza attesa");
 
         // ---- streaming: RX CH1 grezzo -> I/Q 16 bit (scorrimento 11 = valori a 12 bit) -> DDR ----
         axi_read(A_DSP + 32'h3000, r); check("STREAM ID", r, 32'h53545230);
@@ -282,6 +245,40 @@ module tb_lsdr_top;
                 && `W.ddr[3][63:32] == 32'd128 && sok && smax >= 1400)
                 $display("ok   streaming: pacchetto I/Q in DDR, I max %0d (tono 1500)", smax);
             else begin $display("FAIL streaming (I max %0d)", smax); errors = errors + 1; end
+        end
+        axi_write(A_DSP + 32'h3008, 32'h0);
+        axi_write(A_DSP + 32'h300C, 32'd1);
+
+        // ---- streaming 12+12 impacchettato (PL 0.5): RX CH1 grezzo, scorrimento 11, pacchetti da 128 campioni ----
+        axi_write(A_DSP + 32'h3008, 32'h1 | (32'd3 << 2) | (32'd11 << 4) | (32'd6 << 12));
+        axi_write(A_DSP + 32'h300C, 32'd3);           // APPLY + azzeramento
+        r = 1; n = 0;
+        while ((r & 32'h9) != 0 && n < 100) begin axi_read(A_DSP + 32'h3024, r); n = n + 1; end
+        axi_write(A_DSP + 32'h3020, 32'd0);           // RP
+        r = 0; n = 0;
+        while (r < 32'd416 && n < 400) begin #2_000; axi_read(A_DSP + 32'h301C, r); n = n + 1; end
+        $display("streaming 12 bit: WP = %0d byte, intestazione %h %h", r, `W.ddr[0], `W.ddr[3]);
+        begin : st12
+            integer k2, j2, smax, sok, by;
+            reg [23:0] v24;
+            reg signed [11:0] si12, sq12;
+            smax = 0; sok = 1;
+            for (k2 = 0; k2 < 128; k2 = k2 + 1) begin
+                v24 = 0;
+                for (j2 = 0; j2 < 3; j2 = j2 + 1) begin
+                    by = 3 * k2 + j2;
+                    v24 = v24 | (((`W.ddr[4 + by / 8] >> (8 * (by % 8))) & 64'hFF) << (8 * j2));
+                end
+                si12 = v24[11:0]; sq12 = v24[23:12];
+                if (si12 > smax) smax = si12;
+                if (si12 > 1500 || si12 < -1500 || sq12 > 1500 || sq12 < -1500) sok = 0;
+                // tono complesso: I^2 + Q^2 = 1500^2 (+- arrotondamento del generatore)
+                if (si12 * si12 + sq12 * sq12 < 2_220_000 || si12 * si12 + sq12 * sq12 > 2_280_000) sok = 0;
+            end
+            if (r >= 32'd416 && `W.ddr[0][15:0] == 16'h534C && `W.ddr[0][63:32] == 32'd416 && `W.ddr[3][7:0] == 8'd3
+                && `W.ddr[3][63:32] == 32'd128 && sok && smax >= 1400)
+                $display("ok   streaming 12+12: 128 campioni in 384 byte, I max %0d, |x| = 1500", smax);
+            else begin $display("FAIL streaming 12+12 (I max %0d, controllo %0d)", smax, sok); errors = errors + 1; end
         end
         axi_write(A_DSP + 32'h3008, 32'h0);
         axi_write(A_DSP + 32'h300C, 32'd1);
