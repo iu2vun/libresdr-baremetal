@@ -111,6 +111,9 @@ class FakeRx:
     port = 50123
     lost_dgrams = 0
 
+    def restart(self):
+        pass
+
     def __init__(self):
         self.parser = FakeParser()
         self.pending = []

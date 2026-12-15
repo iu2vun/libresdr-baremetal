@@ -365,6 +365,7 @@ class BoardSource:
     def _stream(self, on: bool):
         import lsdr_net
         if on:
+            self.rx.restart()
             self._c(self.sdr.stream_start, self.rx.port, lsdr_net.SRC_RX1, lsdr_net.IQ_12, 11, 10, True, 0)
             self.flush(0.0)
         else:

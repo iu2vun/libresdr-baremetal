@@ -15,6 +15,7 @@ Prova da riga di comando (Windows):
 """
 import os
 import socket
+import threading
 import struct
 import sys
 import time
@@ -367,6 +368,7 @@ class StreamRx:
         self.parser = StreamParser(trace_decim, decode, raw)
         self.mem = bytearray(2048)
         self.mv = memoryview(self.mem)
+        self._lk = threading.RLock()
         self.exp_off = 0
         self.exp_seq = 0
         self.synced = True
@@ -376,7 +378,32 @@ class StreamRx:
     def close(self):
         self.sock.close()
 
+    def restart(self):
+        """Da chiamare prima di ogni stream_start: la scheda riparte da offset e sequenza 0, e senza questo tutti i
+        datagrammi del nuovo flusso risulterebbero 'late' e verrebbero scartati."""
+        with self._lk:
+            self._restart()
+
+    def _restart(self):
+        self.sock.setblocking(False)
+        try:
+            while True:                         # scarta i datagrammi rimasti nel buffer del flusso precedente
+                self.sock.recv_into(self.mem)
+        except (BlockingIOError, socket.timeout, OSError):
+            pass
+        self.sock.setblocking(True)
+        self.exp_off = 0
+        self.exp_seq = 0
+        self.synced = True
+        self.parser.reset()
+        self.dgrams = self.lost_dgrams = self.lost_bytes = self.late = 0
+        self.net_bytes = 0
+
     def poll(self, timeout=0.1, max_dgrams=20000):
+        with self._lk:
+            return self._poll(timeout, max_dgrams)
+
+    def _poll(self, timeout, max_dgrams):
         out = []
         self.sock.settimeout(timeout)
         recv = self.sock.recv_into
