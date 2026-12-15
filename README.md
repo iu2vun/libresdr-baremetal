@@ -77,7 +77,7 @@ python lsdr_sa.py
 | `hp9845.py` | tema Tornado HP 9845C per PySide6: 8 colori puri, softkey in video inverso, console a colori, riga di comando, effetto CRT |
 | `lsdr_sa.py` | analizzatore di spettro (GUI HP 9845C): `py lsdr_sa.py` (scheda) o `py lsdr_sa.py --sim`; vecchi `lsdr_sa/sa_engine/sa_synoptic` (FFT nel PL, non piu' valida) in `old/` |
 | `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`), formato 12+12 incluso |
-| `tx_engine.py`, `tx_duc.py`, `tx_test.py` | generazione TX: portante CW, rumore, DUC |
+| `tx_engine.py`, `tx_duc.py` | generazione TX: portante CW, rumore, DUC |
 | `tornado_ui/` | stile grafico condiviso con gli altri programmi Tornado |
 
 Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168.50.2`.
