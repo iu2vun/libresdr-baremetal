@@ -75,6 +75,8 @@ python lsdr_sa.py
 | `fir_design.py` | progetto del FIR a 127 prese (remez, minimi quadrati, Kaiser; compensazione del CIC), quantizzazione Q2.16, modello intero del PL, `apply`/`read` sulla scheda (prove: `check_fir_design.py`; prova su scheda: `check_fir_board.py`) |
 | `sa_core.py` | motore dell'analizzatore senza grafica: parametri, piano FFT (RBW, span), sorgenti `BoardSource` (UDP) e `SimSource`, spazzolata, marcatori, CSV (prove: `check_sa_core.py`) |
 | `hp9845.py` | tema Tornado HP 9845C per PySide6: 8 colori puri, softkey in video inverso, console a colori, riga di comando, effetto CRT |
+| `rf_panel.py` | pannello RF della scheda per l'app unica (F9): banda analogica RX 0,2-28 MHz con preset, modo guadagno (manuale / AGC lento / rapido / ibrido), guadagno 0-73 dB, lettura di LO, fs, RSSI e temperatura; tiene coerenti le impostazioni del modulo attivo |
+| `tornado_sdr.py` | **applicazione unica TornadoSDR**: v1.0: menu softkey (F1-F6) con ricevitore, analizzatore, WiFi/BLE, FIR, sinottico e trasmettitore (F6, `lsdr_tx.py`) incorporati (F9 = pannello RF della scheda, F12 = ritorno al menu, riga di comandi sempre visibile sotto il modulo; una sola connessione alla scheda alla volta); `py tornado_sdr.py [--sim] [--fast] [--open rx\|sa\|wifi\|fir\|syn\|tx]`, prova: `check_tornado_sdr.py` |
 | `lsdr_sa.py` | analizzatore di spettro (GUI HP 9845C): `py lsdr_sa.py` (scheda) o `py lsdr_sa.py --sim`; vecchi `lsdr_sa/sa_engine/sa_synoptic` (FFT nel PL, non piu' valida) in `old/` |
 | `lsdr_net.py` | libreria e CLI di rete (`map`, `test`, `test-ad`, `stream`), formato 12+12 incluso |
 | `tx_engine.py`, `tx_duc.py` | generazione TX: portante CW, rumore, DUC |
@@ -120,6 +122,10 @@ Il PC manda campioni I/Q (16+16 o 8+8 bit) su **UDP 50002** al firmware, che li 
 | `pc/lsdr/tx_mod.py` | genera AM, NFM, WFM, SSB, CW, OOK, FSK, BPSK, QPSK e le trasmette |
 | `pc/lsdr/lsdr_rx.py`, `lsdr_wifi.py` | ricevitore multimodo con RDS, AGC/guadagno RX; scanner 2,4 GHz (WiFi/BLE) |
 | `fw/sw/scripts/make_boot.ps1`, `program_qspi.ps1` | `BOOT.BIN` e programmazione della QSPI per l'avvio autonomo |
+
+## Pacchetto Windows (v1.0)
+
+In `pc/lsdr`: `build.bat` (venv, PyInstaller, installer Inno Setup; `build.bat onefile`, `build.bat skipdeps`), `installer.iss`, `TornadoSDR.spec`, `requirements.txt`, manuale in `docs/Manuale_TornadoSDR.pdf` (si rigenera con `py tools\make_manual.py`, screenshot con `py tools\make_screenshots.py`). Registrazioni e salvataggi in Documenti\TornadoSDR. Stato: eseguibile congelato provato su Linux; build Windows e trasmettitore in aria ancora da verificare.
 
 ## Licenza
 

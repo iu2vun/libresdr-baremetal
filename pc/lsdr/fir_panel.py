@@ -1,4 +1,4 @@
-"""Pannello FIR LibreSDR (PL 0.5): progetto, anteprima della risposta, applicazione sulla scheda. Stile HP 9845C.
+"""Pannello FIR TornadoSDR (PL 0.6): progetto, anteprima della risposta, applicazione sulla scheda. Stile HP 9845C.
 Si apre da lsdr_sa.py (SISTEMA -> FIR) oppure da solo:  py fir_panel.py [--sim] [--ip 192.168.50.2]
 Il pannello scrive solo i 64 coefficienti (e da' APPLY): i registri del CIC (R, scorrimento, guadagno) e CTRL
 restano quelli impostati; R qui serve al modello (risposta della catena) e deve coincidere con quello della scheda."""
@@ -89,7 +89,7 @@ class FirModel:
 class FirWindow(QWidget):
     def __init__(self, src, label: str = ""):
         super().__init__()
-        self.setWindowTitle("TORNADO - FILTRO FIR LIBRESDR")
+        self.setWindowTitle("TORNADO LABORATORI - FILTRO FIR TORNADOSDR")
         self.src, self.label = src, label
         self.m = FirModel(getattr(src, "fs", 30.72e6))
         self._cb = None
@@ -111,7 +111,7 @@ class FirWindow(QWidget):
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self._goto("main"))
         QShortcut(QKeySequence("F11"), self, activated=lambda: self.showNormal() if self.isFullScreen() else self.showFullScreen())
         self.crt = H.CrtOverlay(self, H.CrtSettings())
-        self.header.set_line(0, [(" TORNADO ", "!white"), ("  FILTRO FIR 127 PRESE  ", "white"), ("PL 0.5 / FW 0.17", "cyan")])
+        self.header.set_line(0, [(" TORNADO LABORATORI ", "!white"), ("  FILTRO FIR 127 PRESE  ", "white"), ("PL 0.6 / FW 0.19", "cyan")])
         self.prompt.set_hint("USA I SOFTKEY (F1-F8)")
         self._goto("main")
         self.redesign(first=True)

@@ -1,4 +1,4 @@
-"""Analizzatore di spettro LibreSDR (PL 0.5 / FW 0.17) - GUI Tornado HP 9845C.
+"""Analizzatore di spettro TornadoSDR (PL 0.6 / FW 0.19) - GUI Tornado HP 9845C.
 La scheda manda I/Q grezzi su UDP; FFT, finestre, rivelatori e medie sono sul PC (sa_core / dsp_pc).
 
 Uso:  py lsdr_sa.py [--ip 192.168.50.2] [--sim] [--rate 30.72e6]
@@ -158,7 +158,7 @@ class Acq(QObject):
 class Main(QWidget):
     def __init__(self, source, label: str, params: S.Params, cfg: dict):
         super().__init__()
-        self.setWindowTitle("TORNADO - ANALIZZATORE DI SPETTRO LIBRESDR")
+        self.setWindowTitle("TORNADO LABORATORI - ANALIZZATORE DI SPETTRO TORNADOSDR")
         self.src, self.label, self.cfg = source, label, cfg
         self.p = params.clamped(source.fs)
         self.sw: S.Sweep | None = None
@@ -219,7 +219,7 @@ class Main(QWidget):
         self.prompt.set_hint("DIGITA UN VALORE PER IL CENTRO, OPPURE USA I SOFTKEY (F1-F8)")
         self._redraw_all()
         self._goto("main")
-        self.log("LIBRESDR ANALIZZATORE - %s" % self.label, "info")
+        self.log("TORNADOSDR ANALIZZATORE - %s" % self.label, "info")
         self.log("0 dBFS = TONO COMPLESSO CON I E Q DI AMPIEZZA 2048", "info")
         self.setFocus()
 
@@ -432,8 +432,8 @@ class Main(QWidget):
 
     def _tick_header(self):
         t = datetime.now(timezone.utc).strftime("%H:%M:%S")
-        self.header.set_line(0, [(" TORNADO ", "!white"), ("  ANALIZZATORE DI SPETTRO LIBRESDR  ", "white"),
-                                 ("PL 0.5 / FW 0.17   ", "cyan"), ("UTC %s" % t, "yellow")])
+        self.header.set_line(0, [(" TORNADO LABORATORI ", "!white"), ("  ANALIZZATORE DI SPETTRO TORNADOSDR  ", "white"),
+                                 ("PL 0.6 / FW 0.19   ", "cyan"), ("UTC %s" % t, "yellow")])
 
     def _info(self):
         p = self.p
@@ -724,7 +724,7 @@ class Main(QWidget):
 # ------------------------------------------------------------------ avvio ----------------------------------
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Analizzatore di spettro LibreSDR (Tornado HP 9845C)")
+    ap = argparse.ArgumentParser(description="Analizzatore di spettro TornadoSDR (Tornado HP 9845C)")
     ap.add_argument("--ip", default="192.168.50.2")
     ap.add_argument("--sim", action="store_true", help="sorgente simulata, senza scheda")
     ap.add_argument("--rate", type=float, default=0.0, help="frequenza di campionamento in Hz")

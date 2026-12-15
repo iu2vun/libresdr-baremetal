@@ -1,4 +1,4 @@
-"""Ricevitore TornadoSDR (PL 0.5 / FW 0.17) - GUI Tornado HP 9845C.
+"""Ricevitore TornadoSDR (PL 0.6 / FW 0.19) - GUI Tornado HP 9845C.
 La scheda manda il flusso I/Q decimato dalla catena CIC+FIR+semibanda; sintonia fine, demodulazione, audio e decodifica
 sono sul PC (rx_core / demod_core / digital_core / adsb_core / rf433_core).
 
@@ -45,6 +45,13 @@ PRBS = (None, 7, 9, 15)
 F_MIN, F_MAX = 70e6, 6e9
 ROWS_WF = 160
 NFFT = 1024
+
+
+def rec_dir() -> Path:
+    """Cartella delle registrazioni: Documenti\\TornadoSDR (scrivibile anche con il programma installato)."""
+    d = Path.home() / "Documents" / "TornadoSDR"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def cfg_path() -> Path:
@@ -647,7 +654,7 @@ class Main(QWidget):
     def _tick_header(self):
         t = datetime.now(timezone.utc).strftime("%H:%M:%S")
         self.header.set_line(0, [(" TORNADO LABORATORI ", "!white"), ("  RICEVITORE TORNADOSDR  ", "white"),
-                                 ("PL 0.5 / FW 0.17   ", "cyan"), ("UTC %s" % t, "yellow")])
+                                 ("PL 0.6 / FW 0.19   ", "cyan"), ("UTC %s" % t, "yellow")])
         self._info()
         self._status()
 
@@ -725,21 +732,21 @@ class Main(QWidget):
     def _rec_wav(self):
         if self.wav:
             return
-        name = "rx_%s.wav" % datetime.now().strftime("%Y%m%d_%H%M%S")
+        name = str(rec_dir() / ("rx_%s.wav" % datetime.now().strftime("%Y%m%d_%H%M%S")))
         w = wave.open(name, "wb")
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(48000)
         self.wav = w
-        self.log("REGISTRO AUDIO: %s" % name, "ok")
+        self.log("REGISTRO AUDIO: DOCUMENTI\\TORNADOSDR\\%s" % os.path.basename(name), "ok")
 
     def _rec_iq(self):
         if self.rec_iq:
             return
-        name = "rx_%s" % datetime.now().strftime("%Y%m%d_%H%M%S")
+        name = str(rec_dir() / ("rx_%s" % datetime.now().strftime("%Y%m%d_%H%M%S")))
         self.rx.call(lambda: self.rx.start_iq(name))
         self.rec_iq = True
-        self.log("REGISTRO IQ: %s.sigmf-data (CF32)" % name, "ok")
+        self.log("REGISTRO IQ: DOCUMENTI\\TORNADOSDR\\%s.sigmf-data (CF32)" % os.path.basename(name), "ok")
 
     def _rec_stop(self):
         if self.wav:

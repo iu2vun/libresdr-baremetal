@@ -1,0 +1,7 @@
+{
+  "title": "TornadoSDR 1.0: un'unica applicazione per la LibreSDR senza Linux",
+  "date": "2026-12-15",
+  "category": "SDR e RF",
+  "summary": "Ricevitore, analizzatore di spettro, scanner WiFi/BLE, filtro FIR, sinottico e trasmettitore riuniti in una sola applicazione PySide6 in stile HP 9845C, per la LibreSDR con firmware bare-metal (PL 0.6, FW 0.19).",
+  "cover": "img/menu.jpg"
+}

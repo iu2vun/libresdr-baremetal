@@ -402,7 +402,7 @@ class Main(QWidget):
     def _tick(self):
         t = datetime.now(timezone.utc).strftime("%H:%M:%S")
         self.header.set_line(0, [(" TORNADO LABORATORI ", "!white"), ("  SCANNER 2.4 GHZ TORNADOSDR  ", "white"),
-                                 ("PL 0.5 / FW 0.17   ", "cyan"), ("UTC %s" % t, "yellow")])
+                                 ("PL 0.6 / FW 0.19   ", "cyan"), ("UTC %s" % t, "yellow")])
         self.info.set_line(0, [("BANDA ", "white"), ("2400-2484 MHZ", "yellow"), ("  PIANO ", "white"),
                                ("%s %.2f MS/S" % (self.kind.upper(), self.scanner.plan.fs_out / 1e6), "green"),
                                ("  BIN %.1f KHZ" % (self.scanner.df / 1e3), "white")])

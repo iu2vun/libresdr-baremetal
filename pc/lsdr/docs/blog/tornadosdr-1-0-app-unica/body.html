@@ -1,0 +1,43 @@
+<p>Con la versione 1.0 i programmi che avevo scritto per la <b>LibreSDR</b> con firmware bare-metal diventano <b>TornadoSDR</b>, un'unica applicazione per PC. La scheda non esegue più Linux: logica programmabile (PL 0.6) e firmware (FW 0.19) fanno solo acquisizione, decimazione e interpolazione, mentre FFT, demodulazione e modulazione stanno sul PC, collegato via Ethernet con UDP. Questo articolo descrive cosa contiene la versione, come si installa e cosa non è ancora stato verificato.</p>
+
+<nav class="toc" aria-label="Indice"><a href="#m0">0 · In breve</a><a href="#m1">1 · I moduli</a><a href="#m2">2 · Il trasmettitore</a><a href="#m3">3 · Installazione e build</a><a href="#m4">4 · Limiti e prossimi passi</a></nav>
+
+<div class="sec" id="m0">
+<h2><small>0</small>In breve</h2>
+<p>L'applicazione ha un menu iniziale con sei moduli (F1-F6), un pannello RF della scheda (F9) e l'aspetto dello schermo dell'HP 9845C: fondo nero, otto colori puri, otto softkey in basso. Una sola finestra sostituisce gli strumenti separati usati finora.</p>
+<div class="ok"><b>Esito.</b> Tutti i moduli si aprono e si chiudono correttamente in test automatici con sorgenti simulate, anche dall'eseguibile generato con PyInstaller. Il trasmettitore è stato collaudato su una scheda simulata e su una scheda finta con il vero driver di trasmissione.</div>
+<div class="warn"><b>Limite principale.</b> Le funzioni di trasmissione non sono ancora state misurate in aria, e il <code>build.bat</code> su Windows non è ancora stato eseguito. Gli screenshot di questo articolo sono ottenuti con sorgenti simulate.</div>
+<figure><img src="img/menu.jpg" alt="Menu principale di TornadoSDR" loading="lazy"><figcaption><b>Fig. 1</b> · Menu principale: ricevitore, analizzatore, WiFi/BLE, filtro FIR, sinottico, trasmettitore.</figcaption></figure>
+</div>
+
+<div class="sec" id="m1">
+<h2><small>1</small>I moduli</h2>
+<p><b>Ricevitore.</b> Modi AM, NFM, WFM, USB, LSB, CW, ADS-B, OOK a 433 MHz e digitale (BPSK, QPSK, 8PSK, 16QAM, 64QAM, 2FSK, 4FSK, GMSK, OOK, 4ASK), con audio, squelch e registrazione WAV e I/Q in formato SigMF.</p>
+<figure><img src="img/ricevitore.jpg" alt="Ricevitore" loading="lazy"><figcaption><b>Fig. 2</b> · Ricevitore con spettro e cascata.</figcaption></figure>
+<p><b>Analizzatore di spettro.</b> Centro, span, RBW, rivelatori, tracce A e B, marker, persistenza e cascata; velocità di campionamento selezionabile tra 15,36 e 38,4 MS/s. I livelli sono in dBFS, non in dBm.</p>
+<figure><img src="img/analizzatore.jpg" alt="Analizzatore di spettro" loading="lazy"><figcaption><b>Fig. 3</b> · Analizzatore di spettro.</figcaption></figure>
+<p><b>Scanner WiFi e Bluetooth LE.</b> Spazzata di 16 passi sulla banda 2,4 GHz, con livello e occupazione dei canali WiFi 1-13 e stato dei canali pubblicitari Bluetooth 37, 38 e 39.</p>
+<figure><img src="img/wifi.jpg" alt="Scanner WiFi" loading="lazy"><figcaption><b>Fig. 4</b> · Scanner 2,4 GHz.</figcaption></figure>
+<p><b>Filtro FIR e sinottico.</b> Il progetto del FIR (Remez, minimi quadrati, Kaiser, compensazione del CIC, semibanda) si scrive direttamente nella catena di decimazione. Il sinottico mostra lo stato della catena e le saturazioni, e permette di inserire o escludere la semibanda.</p>
+<figure><img src="img/fir.jpg" alt="Filtro FIR" loading="lazy"><figcaption><b>Fig. 5</b> · Progetto del filtro FIR.</figcaption></figure>
+<figure><img src="img/sinottico.jpg" alt="Sinottico" loading="lazy"><figcaption><b>Fig. 6</b> · Sinottico della catena di ricezione.</figcaption></figure>
+<p><b>Pannello RF.</b> Con F9 si regolano banda analogica, guadagno (0-73 dB) e modo AGC dell'AD9363, che non ha un preamplificatore commutabile.</p>
+<figure><img src="img/pannello_rf.jpg" alt="Pannello RF" loading="lazy"><figcaption><b>Fig. 7</b> · Pannello RF della scheda.</figcaption></figure>
+</div>
+
+<div class="sec" id="m2">
+<h2><small>2</small>Il trasmettitore</h2>
+<p>Il segnale è generato dal PC, inviato alla porta UDP 50002, accumulato in un buffer DDR da 256 MB e riprodotto dal DMA verso il DUC (CIC, FIR, semibanda e NCO) e l'AD9363. I segnali disponibili sono portante, AM, FM stretta e larga, SSB, OOK, 2-FSK, BPSK, QPSK e la riproduzione di file I/Q in formato complex64.</p>
+<figure><img src="img/trasmettitore.jpg" alt="Trasmettitore" loading="lazy"><figcaption><b>Fig. 8</b> · Trasmettitore, con sorgente simulata in trasmissione.</figcaption></figure>
+<div class="warn"><b>Sicurezza.</b> All'apertura il TX è spento e l'attenuazione è al massimo; si trasmette solo con F7. L'attenuazione di partenza è 40 dB e i valori sotto 10 dB richiedono una conferma esplicita. Chiudendo il modulo il TX si spegne.</div>
+</div>
+
+<div class="sec" id="m3">
+<h2><small>3</small>Installazione e build</h2>
+<p>Dai sorgenti basta Python 3.10 o superiore con le dipendenze di <code>requirements.txt</code> (PySide6, pyqtgraph, numpy, scipy, sounddevice) e il comando <code>py tornado_sdr.py</code>. Per l'eseguibile e l'installer c'è il <code>build.bat</code> standard dei programmi Tornado, che crea l'ambiente, compila con PyInstaller e genera l'installer con Inno Setup. Il manuale PDF è incluso. Le registrazioni e i salvataggi finiscono in Documenti\TornadoSDR.</p>
+</div>
+
+<div class="sec" id="m4">
+<h2><small>4</small>Limiti e prossimi passi</h2>
+<p>Restano da fare: la prova dell'applicazione unificata sulla scheda reale, la misura in aria del trasmettitore con carico o attenuatore, la verifica del comportamento dei demodulatori con la semibanda inserita, la prima build completa su Windows e lo streaming TX continuo dall'interfaccia (oggi solo da riga di comando).</p>
+</div>

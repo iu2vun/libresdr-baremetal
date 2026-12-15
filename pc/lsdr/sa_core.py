@@ -338,9 +338,11 @@ class BoardSource:
         self._c(self.sdr.set_rx_lo, int(hz))
         self.flush(0.12)
 
+    agc_mode = 2          # modo AGC dell'AD9363 quando agc=True: 1 rapido, 2 lento, 3 ibrido (0 = manuale)
+
     def set_gain(self, agc: bool, db: int):
         if agc:
-            self._c(self.sdr.set_gc_mode, 0, 2)
+            self._c(self.sdr.set_gc_mode, 0, self.agc_mode if self.agc_mode in (1, 2, 3) else 2)
         else:
             self._c(self.sdr.set_gc_mode, 0, 0)
             self._c(self.sdr.set_rx_gain, 0, int(db))

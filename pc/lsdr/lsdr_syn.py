@@ -1,4 +1,4 @@
-"""Sinottico della catena RX LibreSDR (PL 0.5): ADC -> CIC -> FIR 127 prese -> semibanda -> flusso UDP.
+"""Sinottico della catena RX TornadoSDR (PL 0.6): ADC -> CIC -> FIR 127 prese -> semibanda -> flusso UDP.
 Legge i registri della scheda (2 volte al secondo), mostra valori, frequenze di campionamento, saturazioni e il
 punto di prelievo dello streaming. Comandi: abilita, semibanda, R del CIC (calcola scorrimento e costante), APPLY.
 Si apre da lsdr_sa.py (SISTEMA, F7) oppure da solo:  py lsdr_syn.py [--sim] [--ip 192.168.50.2]"""
@@ -168,7 +168,7 @@ class Chain(QWidget):
 class SynWindow(QWidget):
     def __init__(self, src, label: str = ""):
         super().__init__()
-        self.setWindowTitle("TORNADO - SINOTTICO CATENA LIBRESDR")
+        self.setWindowTitle("TORNADO LABORATORI - SINOTTICO CATENA TORNADOSDR")
         self.src, self.label = src, label
         self._regs = getattr(src, "sdr", None) or FakeRegs()
         self._sim = getattr(src, "sdr", None) is None
@@ -190,7 +190,7 @@ class SynWindow(QWidget):
             QShortcut(QKeySequence("F%d" % (i + 1)), self, activated=lambda i=i: self._key(i))
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self._goto("main"))
         self.crt = H.CrtOverlay(self, H.CrtSettings())
-        self.header.set_line(0, [(" TORNADO ", "!white"), ("  SINOTTICO DELLA CATENA RX  ", "white"), ("PL 0.5 / FW 0.17", "cyan")])
+        self.header.set_line(0, [(" TORNADO LABORATORI ", "!white"), ("  SINOTTICO DELLA CATENA RX  ", "white"), ("PL 0.6 / FW 0.19", "cyan")])
         self.prompt.set_hint("USA I SOFTKEY (F1-F8)")
         self._goto("main")
         self.reread_coef()
