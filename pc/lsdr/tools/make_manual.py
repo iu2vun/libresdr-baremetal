@@ -23,31 +23,25 @@ try:
 except Exception:
     pass
 
-ORANGE = colors.HexColor("#ff8a1f"); DARK = colors.HexColor("#121417"); GREY = colors.HexColor("#5a6068")
-LIGHT = colors.HexColor("#f3f4f6"); LINE = colors.HexColor("#d5d8dd")
-FONT, FONTB, MONO = "Helvetica", "Helvetica-Bold", "Courier"
-for d in ("/usr/share/fonts/truetype/dejavu", "C:/Windows/Fonts"):
-    if os.path.exists(os.path.join(d, "DejaVuSans.ttf")):
-        pdfmetrics.registerFont(TTFont("DV", os.path.join(d, "DejaVuSans.ttf")))
-        pdfmetrics.registerFont(TTFont("DVB", os.path.join(d, "DejaVuSans-Bold.ttf")))
-        FONT, FONTB = "DV", "DVB"; break
-mp = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-if os.path.exists(mp):
-    pdfmetrics.registerFont(TTFont("DVM", mp)); MONO = "DVM"
+# Tema Tornado HP 9845C: schermo nero, 8 colori puri, video inverso, font VT323
+BLACK = colors.HexColor("#000000"); WHITE = colors.HexColor("#ffffff"); YEL = colors.HexColor("#ffff00")
+GRN = colors.HexColor("#00ff00"); CYA = colors.HexColor("#00ffff"); RED = colors.HexColor("#ff0000")
+BLU = colors.HexColor("#1010ff"); MAG = colors.HexColor("#ff00ff")
+FONT = FONTB = MONO = "VT"
+pdfmetrics.registerFont(TTFont("VT", os.path.join(ROOT, "assets", "fonts", "VT323-Regular.ttf")))
 
 S = {
-    "body": ParagraphStyle("body", fontName=FONT, fontSize=9.6, leading=13.6, textColor=colors.HexColor("#1c1f24"), spaceAfter=5),
-    "h1": ParagraphStyle("h1", fontName=FONTB, fontSize=18, leading=22, textColor=DARK, spaceBefore=8, spaceAfter=8, keepWithNext=1),
-    "h2": ParagraphStyle("h2", fontName=FONTB, fontSize=12.2, leading=16, textColor=ORANGE, spaceBefore=10, spaceAfter=4, keepWithNext=1),
-    "cap": ParagraphStyle("cap", fontName=FONT, fontSize=8, leading=10.5, textColor=GREY, spaceAfter=8),
-    "code": ParagraphStyle("code", fontName=MONO, fontSize=8.4, leading=11.2, backColor=LIGHT, borderPadding=(4, 5, 4, 5),
-                           textColor=DARK, spaceBefore=3, spaceAfter=8, leftIndent=4, rightIndent=4),
-    "note": ParagraphStyle("note", fontName=FONT, fontSize=9, leading=12.6, backColor=colors.HexColor("#fff4e6"),
-                           borderColor=ORANGE, borderWidth=0.6, borderPadding=(5, 6, 5, 6), spaceBefore=4, spaceAfter=9,
-                           textColor=colors.HexColor("#5a3300")),
-    "cell": ParagraphStyle("cell", fontName=FONT, fontSize=8.7, leading=11.4),
-    "cellb": ParagraphStyle("cellb", fontName=FONTB, fontSize=8.7, leading=11.4, textColor=colors.white),
-    "toc": ParagraphStyle("toc", fontName=FONT, fontSize=10.4, leading=17, textColor=DARK),
+    "body": ParagraphStyle("body", fontName=FONT, fontSize=13, leading=15.2, textColor=WHITE, spaceAfter=5),
+    "h1": ParagraphStyle("h1", fontName=FONT, fontSize=25, leading=28, textColor=YEL, spaceBefore=8, spaceAfter=8, keepWithNext=1),
+    "h2": ParagraphStyle("h2", fontName=FONT, fontSize=17, leading=20, textColor=CYA, spaceBefore=10, spaceAfter=4, keepWithNext=1),
+    "cap": ParagraphStyle("cap", fontName=FONT, fontSize=11.5, leading=13, textColor=CYA, spaceAfter=8),
+    "code": ParagraphStyle("code", fontName=MONO, fontSize=12, leading=13.6, backColor=BLACK, borderColor=BLU, borderWidth=0.8,
+                           borderPadding=(4, 5, 4, 5), textColor=GRN, spaceBefore=3, spaceAfter=9, leftIndent=4, rightIndent=4),
+    "note": ParagraphStyle("note", fontName=FONT, fontSize=12.5, leading=14.6, backColor=BLACK, borderColor=RED, borderWidth=0.9,
+                           borderPadding=(5, 6, 5, 6), spaceBefore=4, spaceAfter=10, textColor=YEL),
+    "cell": ParagraphStyle("cell", fontName=FONT, fontSize=12, leading=13.4, textColor=WHITE),
+    "cellb": ParagraphStyle("cellb", fontName=FONT, fontSize=12, leading=13.4, textColor=BLACK),
+    "toc": ParagraphStyle("toc", fontName=FONT, fontSize=15, leading=20, textColor=GRN),
 }
 P = lambda t, s="body": Paragraph(t, S[s])
 def H1(t): return P(t, "h1")
@@ -55,15 +49,14 @@ def H2(t): return P(t, "h2")
 def NOTE(t): return P("<b>Nota.</b> " + t, "note")
 def WARN(t): return P("<b>Attenzione.</b> " + t, "note")
 def CODE(t): return Paragraph(t.replace(" ", "&nbsp;").replace("\n", "<br/>"), S["code"])
-def BUL(items): return ListFlowable([ListItem(P(i), leftIndent=12, bulletColor=ORANGE) for i in items], bulletType="bullet",
+def BUL(items): return ListFlowable([ListItem(P(i), leftIndent=12, bulletColor=YEL) for i in items], bulletType="bullet",
                                     start="•", leftIndent=12, bulletFontSize=9)
 def TAB(rows, widths, head=True):
     data = [[Paragraph(c, S["cellb"] if (head and r == 0) else S["cell"]) for c in row] for r, row in enumerate(rows)]
     t = Table(data, colWidths=[w * mm for w in widths], repeatRows=1 if head else 0)
-    st = [("GRID", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-          ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-          ("ROWBACKGROUNDS", (0, 1 if head else 0), (-1, -1), [colors.white, LIGHT])]
-    if head: st += [("BACKGROUND", (0, 0), (-1, 0), DARK)]
+    st = [("GRID", (0, 0), (-1, -1), 0.5, BLU), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+          ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("BACKGROUND", (0, 0), (-1, -1), BLACK)]
+    if head: st += [("BACKGROUND", (0, 0), (-1, 0), WHITE)]
     t.setStyle(TableStyle(st)); return t
 def FIG(name, caption, w=172):
     from PIL import Image as PI
@@ -72,33 +65,36 @@ def FIG(name, caption, w=172):
 
 def page_deco(c, d):
     c.saveState()
-    c.setFillColor(DARK); c.rect(0, A4[1] - 11 * mm, A4[0], 11 * mm, stroke=0, fill=1)
-    c.setFillColor(ORANGE); c.rect(0, A4[1] - 11 * mm, 24 * mm, 11 * mm, stroke=0, fill=1)
-    c.setFont(FONTB, 8.5); c.setFillColor(DARK); c.drawString(6 * mm, A4[1] - 7.2 * mm, "TORNADO")
-    c.setFillColor(colors.white); c.setFont(FONT, 8.5)
-    c.drawString(28 * mm, A4[1] - 7.2 * mm, f"{APP_NAME} - Manuale d'uso - v{APP_VERSION}")
-    c.setFillColor(GREY); c.setFont(FONT, 8)
-    c.drawString(18 * mm, 10 * mm, "Tornado Laboratori")
-    c.drawRightString(A4[0] - 18 * mm, 10 * mm, f"pag. {d.page}")
+    c.setFillColor(BLACK); c.rect(0, 0, A4[0], A4[1], stroke=0, fill=1)
+    c.setFillColor(WHITE); c.rect(6 * mm, A4[1] - 12 * mm, 54 * mm, 6 * mm, stroke=0, fill=1)
+    c.setFont(FONT, 13); c.setFillColor(BLACK); c.drawString(8 * mm, A4[1] - 10.8 * mm, "TORNADO LABORATORI")
+    c.setFillColor(CYA); c.drawString(64 * mm, A4[1] - 10.8 * mm, f"{APP_NAME.upper()}  MANUALE D'USO  V{APP_VERSION}")
+    c.setStrokeColor(WHITE); c.setLineWidth(0.8); c.line(6 * mm, 14 * mm, A4[0] - 6 * mm, 14 * mm)
+    c.setFillColor(CYA); c.setFont(FONT, 12)
+    c.drawString(8 * mm, 9 * mm, "Tornado Laboratori")
+    c.drawRightString(A4[0] - 8 * mm, 9 * mm, f"PAG. {d.page}")
     c.restoreState()
 
 def cover(c, d):
     c.saveState()
-    c.setFillColor(DARK); c.rect(0, 0, A4[0], A4[1], stroke=0, fill=1)
-    c.setFillColor(ORANGE); c.rect(0, A4[1] * 0.46, A4[0], 3, stroke=0, fill=1)
-    p = c.beginPath(); x0, y0 = 38 * mm, A4[1] * 0.62
-    pts = [(0, 40), (22, 40), (12, 0), (46, 52), (24, 52), (34, 92)]
-    p.moveTo(x0 + pts[0][0] * mm * .8, y0 + pts[0][1] * mm * .8)
-    for x, y in pts[1:]: p.lineTo(x0 + x * mm * .8, y0 + y * mm * .8)
-    p.close(); c.setFillColor(ORANGE); c.drawPath(p, stroke=0, fill=1)
-    c.setFillColor(colors.white); c.setFont(FONTB, 34); c.drawString(38 * mm, A4[1] * 0.38, APP_NAME)
-    c.setFont(FONT, 14); c.setFillColor(ORANGE); c.drawString(38 * mm, A4[1] * 0.38 - 11 * mm, "Manuale d'uso")
-    c.setFillColor(colors.HexColor("#c8ccd2")); c.setFont(FONT, 10.5)
-    c.drawString(38 * mm, A4[1] * 0.38 - 24 * mm, SUBTITLE)
-    c.drawString(38 * mm, A4[1] * 0.38 - 31 * mm, f"Versione {APP_VERSION}  -  Tornado Laboratori")
+    c.setFillColor(BLACK); c.rect(0, 0, A4[0], A4[1], stroke=0, fill=1)
+    c.setFillColor(WHITE); c.rect(20 * mm, A4[1] - 32 * mm, 80 * mm, 8 * mm, stroke=0, fill=1)
+    c.setFont(FONT, 17); c.setFillColor(BLACK); c.drawString(23 * mm, A4[1] - 29.6 * mm, "TORNADO LABORATORI")
+    lg = os.path.join(ROOT, "assets", "logo_ufficiale.png")
+    w = 110 * mm; h = w * 462 / 580
+    c.drawImage(lg, 38 * mm, A4[1] * 0.50, width=w, height=h, mask=None)
+    c.setFillColor(YEL); c.setFont(FONT, 60); c.drawString(38 * mm, A4[1] * 0.40, APP_NAME.upper())
+    c.setFont(FONT, 26); c.setFillColor(CYA); c.drawString(38 * mm, A4[1] * 0.38 - 12 * mm, "MANUALE D'USO")
+    c.setFillColor(WHITE); c.setFont(FONT, 13.5)
+    c.drawString(38 * mm, A4[1] * 0.38 - 25 * mm, SUBTITLE.upper())
+    c.setFillColor(GRN); c.drawString(38 * mm, A4[1] * 0.38 - 33 * mm, f"VERSIONE {APP_VERSION}")
+    for i, lab in enumerate(["RICEVITORE", "ANALIZZ.", "WIFI/BLE", "FIR", "SINOTTICO", "TRASMETT.", "", ""]):
+        x = 10 * mm + i * 24.4 * mm
+        c.setFillColor(WHITE); c.rect(x, 14 * mm, 23 * mm, 7 * mm, stroke=0, fill=1)
+        c.setFillColor(BLACK); c.setFont(FONT, 11); c.drawCentredString(x + 11.5 * mm, 16.3 * mm, lab)
     c.restoreState()
 
-doc = BaseDocTemplate(OUT, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=20 * mm, bottomMargin=17 * mm,
+doc = BaseDocTemplate(OUT, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=20 * mm, bottomMargin=19 * mm,
                       title=f"{APP_NAME} - Manuale d'uso", author="Tornado Laboratori")
 fr = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
 doc.addPageTemplates([PageTemplate(id="cover", frames=[fr], onPage=cover), PageTemplate(id="body", frames=[fr], onPage=page_deco)])

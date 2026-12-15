@@ -1,17 +1,67 @@
-<p>Con la versione 1.0 i programmi che avevo scritto per la <b>LibreSDR</b> con firmware bare-metal diventano <b>TornadoSDR</b>, un'unica applicazione per PC. La scheda non esegue più Linux: logica programmabile (PL 0.6) e firmware (FW 0.19) fanno solo acquisizione, decimazione e interpolazione, mentre FFT, demodulazione e modulazione stanno sul PC, collegato via Ethernet con UDP. Questo articolo descrive cosa contiene la versione, come si installa e cosa non è ancora stato verificato.</p>
+<p>Questo articolo racconta il lavoro svolto sulla <b>LibreSDR</b> (Zynq 7020 con AD9363) per farla funzionare <b>senza Linux</b>: una pipeline FPGA scritta da zero, un firmware bare-metal minimale, un protocollo UDP, l'avvio autonomo da memoria QSPI e, sopra tutto, <b>TornadoSDR 1.0</b>, l'applicazione unica per PC che ne usa ogni funzione. Versioni attuali: <b>PL 0.6</b> e <b>firmware 0.19</b>. In fondo sono elencati i limiti, cioè ciò che non è ancora stato verificato.</p>
 
-<nav class="toc" aria-label="Indice"><a href="#m0">0 · In breve</a><a href="#m1">1 · I moduli</a><a href="#m2">2 · Il trasmettitore</a><a href="#m3">3 · Installazione e build</a><a href="#m4">4 · Limiti e prossimi passi</a></nav>
+<nav class="toc" aria-label="Indice"><a href="#m0">0 · In breve</a><a href="#m1">1 · Hardware e architettura</a><a href="#m2">2 · La pipeline FPGA</a><a href="#m3">3 · Firmware e protocollo di rete</a><a href="#m4">4 · Prestazioni misurate</a><a href="#m5">5 · Trasmissione da DDR</a><a href="#m6">6 · Avvio autonomo da QSPI</a><a href="#m7">7 · L'applicazione TornadoSDR</a><a href="#m8">8 · Installazione e build</a><a href="#m9">9 · Limiti e prossimi passi</a></nav>
 
 <div class="sec" id="m0">
 <h2><small>0</small>In breve</h2>
-<p>L'applicazione ha un menu iniziale con sei moduli (F1-F6), un pannello RF della scheda (F9) e l'aspetto dello schermo dell'HP 9845C: fondo nero, otto colori puri, otto softkey in basso. Una sola finestra sostituisce gli strumenti separati usati finora.</p>
-<div class="ok"><b>Esito.</b> Tutti i moduli si aprono e si chiudono correttamente in test automatici con sorgenti simulate, anche dall'eseguibile generato con PyInstaller. Il trasmettitore è stato collaudato su una scheda simulata e su una scheda finta con il vero driver di trasmissione.</div>
-<div class="warn"><b>Limite principale.</b> Le funzioni di trasmissione non sono ancora state misurate in aria, e il <code>build.bat</code> su Windows non è ancora stato eseguito. Gli screenshot di questo articolo sono ottenuti con sorgenti simulate.</div>
-<figure><img src="img/menu.jpg" alt="Menu principale di TornadoSDR" loading="lazy"><figcaption><b>Fig. 1</b> · Menu principale: ricevitore, analizzatore, WiFi/BLE, filtro FIR, sinottico, trasmettitore.</figcaption></figure>
+<p>La scheda non esegue più Linux. Il processore (PS) fa girare un firmware bare-metal che inizializza l'AD9363, gestisce Ethernet e interpreta i comandi UDP; tutta l'elaborazione del segnale in tempo reale sta in una pipeline FPGA (PL) e il PC fa FFT, analisi, demodulazione e modulazione. La versione 1.0 riunisce ricevitore, analizzatore di spettro, scanner WiFi/BLE, filtro FIR, sinottico e trasmettitore in un'unica applicazione in stile HP 9845C.</p>
+<div class="ok"><b>Esito.</b> Verificato su scheda con firmware 0.17 e PL 0.5: sintesi con timing rispettato e streaming 12+12 bit a 38,4 MS/s senza perdite. Le versioni attuali (0.19 e 0.6) aggiungono avvio da QSPI, verificato come avvio autonomo, e trasmissione da DDR, con caricamento verificato e DMA attivo senza errori.</div>
+<div class="warn"><b>Limite principale.</b> Il segnale RF del trasmettitore non è ancora stato misurato in aria, e il <code>build.bat</code> su Windows non è stato eseguito. Gli screenshot sono ottenuti con sorgenti simulate.</div>
+<figure><img src="img/menu.jpg" alt="Menu principale di TornadoSDR" loading="lazy"><figcaption><b>Fig. 1</b> · Menu principale di TornadoSDR.</figcaption></figure>
 </div>
 
 <div class="sec" id="m1">
-<h2><small>1</small>I moduli</h2>
+<h2><small>1</small>Hardware e architettura</h2>
+<p>La scheda è una LibreSDR (ZynqSDR rev5): XC7Z020, <b>AD9363</b> pilotato come AD9361 in modo esteso 70 MHz-6 GHz (fuori specifica), DDR3L da 1 GB, PHY Gigabit RTL8211E e VCTCXO a 40 MHz. Il collegamento al PC è un cavo Ethernet punto-punto; c'è anche una console seriale a 115200 baud. La catena è a un canale (1R1T, FDD) con <code>DATA_CLK</code> pari a due volte la frequenza di campionamento: 61,44 MHz a 30,72 MS/s e 76,8 MHz a 38,4 MS/s.</p>
+<p>L'idea di progetto è acquisire alla massima banda possibile e lasciare il lavoro pesante al PC. Per questo nel PL 0.5 non ci sono più FFT, tracce, rivelatori, medie, NCO e mixer in ricezione: il centro banda coincide con l'LO, e spostamenti di frequenza e demodulazione si fanno sul PC.</p>
+</div>
+
+<div class="sec" id="m2">
+<h2><small>2</small>La pipeline FPGA</h2>
+<p>Il PL è scritto in Verilog, simulato con Icarus Verilog e sintetizzato con Vivado 2022.2. I blocchi principali:</p>
+<ul>
+<li><b>Interfaccia LVDS</b> verso l'AD9363 (RX/TX e taratura).</li>
+<li><b>DDC</b>: CIC a 5 stadi con rapporto da 1 a 8192, FIR a fase lineare a 127 prese (64 coefficienti Q2.16, MAC multiplexati con pre-sommatore, due cicli per campione) e semibanda ÷2.</li>
+<li><b>Router</b> delle sorgenti (RX grezzo, CIC, FIR, uscita DDC) verso cattura e streaming.</li>
+<li><b>Streaming</b> dei campioni su Ethernet da un anello DDR di 32 MB, con I/Q a 8, 12 (impacchettato, 3 byte per campione), 16 o 32 bit.</li>
+<li><b>DUC</b> in trasmissione: FIR a 15 prese, semibanda ×2, CIC a interpolazione, NCO e mixer.</li>
+<li><b>SPI</b> per l'AD9363 e per il DAC5311 che regola il VCTCXO, più frequenzimetro e misura del PPS.</li>
+<li><b>Bus AXI-Lite</b> verso il PS. Ogni pagina di registri espone ID, versione e capacità, e la mappa si legge dal PC.</li>
+</ul>
+<p>Dopo la sintesi del PL 0.5 il timing è rispettato con WNS +0,28 ns, usando 168 DSP su 220, 25 tile di BRAM e 17.586 LUT. Il pavimento di quantizzazione Q2.16 in banda oscura è circa 77 dB, e il progetto del FIR, provato su scheda, differisce dal modello di 0,16 dB in media.</p>
+</div>
+
+<div class="sec" id="m3">
+<h2><small>3</small>Firmware e protocollo di rete</h2>
+<p>Il firmware è un'applicazione bare-metal per Vitis 2022.2: inizializza l'AD9363 con il driver Analog Devices no-OS (licenza BSD-3-Clause), gestisce lo stack Ethernet, interpreta i comandi UDP e fa lo streaming. Il codice USB resta nel sorgente ma è spento (<code>LSDR_WITH_USB 0</code>).</p>
+<p>Il protocollo usa solo UDP. I <b>comandi</b> viaggiano sulla porta 50000 con un'intestazione di 12 byte (magic, comando, sequenza, indirizzo, conteggio): lettura e scrittura di registri del PL, controllo dello streaming, comandi dell'AD9363 (inizializzazione, LO, frequenza di campionamento, banda, guadagno, attenuazione, SPI), taratura LVDS e mappa del PL. Lo <b>streaming RX</b> esce dalla porta 50001 inviando senza copie il buffer DDR in pacchetti da 1456 byte più 16 di intestazione. I <b>dati TX</b> entrano dalla porta 50002.</p>
+</div>
+
+<div class="sec" id="m4">
+<h2><small>4</small>Prestazioni misurate</h2>
+<p>Misure fatte su scheda, senza perdite di pacchetti:</p>
+<ul>
+<li>115,8 MB/s in 12+12 bit a 38,4 MS/s, il 97 % del gigabit;</li>
+<li>92,6 MB/s in 12+12 bit a 30,72 MS/s;</li>
+<li>118,4 MB/s a 16 bit e 61,7 MB/s a 8 bit (con il PL 0.4).</li>
+</ul>
+<p>Aperti: manca un riferimento esterno a 10 MHz o PPS, e il VCTCXO è circa +10 ppm rispetto al quarzo del PS.</p>
+</div>
+
+<div class="sec" id="m5">
+<h2><small>5</small>Trasmissione da DDR e modulo TX</h2>
+<p>Nel PL 0.6 il blocco <code>lsdr_txdma</code> legge dal buffer DDR (256 MB) con la porta AXI HP0 e alimenta il DUC come sorgente 2, in tre modi: una volta, ciclico e flusso con controllo di flusso. Dopo la sintesi: 17.873 LUT, 26 BRAM, 168 DSP, WNS +0,26 ns. Il segnale è generato dal PC, inviato alla porta UDP 50002, accumulato in un buffer DDR da 256 MB e riprodotto dal DMA verso il DUC (CIC, FIR, semibanda e NCO) e l'AD9363. I segnali disponibili sono portante, AM, FM stretta e larga, SSB, OOK, 2-FSK, BPSK, QPSK e la riproduzione di file I/Q in formato complex64.</p>
+<figure><img src="img/trasmettitore.jpg" alt="Trasmettitore" loading="lazy"><figcaption><b>Fig. 8</b> · Trasmettitore, con sorgente simulata in trasmissione.</figcaption></figure>
+<div class="warn"><b>Sicurezza.</b> All'apertura il TX è spento e l'attenuazione è al massimo; si trasmette solo con F7. L'attenuazione di partenza è 40 dB e i valori sotto 10 dB richiedono una conferma esplicita. Chiudendo il modulo il TX si spegne.</div>
+</div>
+
+<div class="sec" id="m6">
+<h2><small>6</small>Avvio autonomo da QSPI</h2>
+<p>La scheda parte da sola da un <code>BOOT.BIN</code> scritto nella flash QSPI (Winbond W25Q256), che ha sostituito il Linux originale. Il programmatore di Vitis 2022.2 non funziona con la scheda in boot QSPI, perciò la scrittura la fa il firmware stesso, con comandi UDP dedicati, da <code>qspi_prog.py</code> (scrittura, verifica con CRC e rilettura). Verifica: dopo un reset di sistema senza caricare nulla, sulla seriale ricompare il banner e il firmware risponde. Durante il lavoro è emerso un difetto del driver XQspiPs dalla versione 3.7, che manda dati fittizi se nelle scritture il buffer di ricezione non è nullo: corretto nel firmware.</p>
+</div>
+
+<div class="sec" id="m7">
+<h2><small>7</small>L'applicazione TornadoSDR</h2>
 <p><b>Ricevitore.</b> Modi AM, NFM, WFM, USB, LSB, CW, ADS-B, OOK a 433 MHz e digitale (BPSK, QPSK, 8PSK, 16QAM, 64QAM, 2FSK, 4FSK, GMSK, OOK, 4ASK), con audio, squelch e registrazione WAV e I/Q in formato SigMF.</p>
 <figure><img src="img/ricevitore.jpg" alt="Ricevitore" loading="lazy"><figcaption><b>Fig. 2</b> · Ricevitore con spettro e cascata.</figcaption></figure>
 <p><b>Analizzatore di spettro.</b> Centro, span, RBW, rivelatori, tracce A e B, marker, persistenza e cascata; velocità di campionamento selezionabile tra 15,36 e 38,4 MS/s. I livelli sono in dBFS, non in dBm.</p>
@@ -25,19 +75,12 @@
 <figure><img src="img/pannello_rf.jpg" alt="Pannello RF" loading="lazy"><figcaption><b>Fig. 7</b> · Pannello RF della scheda.</figcaption></figure>
 </div>
 
-<div class="sec" id="m2">
-<h2><small>2</small>Il trasmettitore</h2>
-<p>Il segnale è generato dal PC, inviato alla porta UDP 50002, accumulato in un buffer DDR da 256 MB e riprodotto dal DMA verso il DUC (CIC, FIR, semibanda e NCO) e l'AD9363. I segnali disponibili sono portante, AM, FM stretta e larga, SSB, OOK, 2-FSK, BPSK, QPSK e la riproduzione di file I/Q in formato complex64.</p>
-<figure><img src="img/trasmettitore.jpg" alt="Trasmettitore" loading="lazy"><figcaption><b>Fig. 8</b> · Trasmettitore, con sorgente simulata in trasmissione.</figcaption></figure>
-<div class="warn"><b>Sicurezza.</b> All'apertura il TX è spento e l'attenuazione è al massimo; si trasmette solo con F7. L'attenuazione di partenza è 40 dB e i valori sotto 10 dB richiedono una conferma esplicita. Chiudendo il modulo il TX si spegne.</div>
-</div>
-
-<div class="sec" id="m3">
-<h2><small>3</small>Installazione e build</h2>
+<div class="sec" id="m8">
+<h2><small>8</small>Installazione e build</h2>
 <p>Dai sorgenti basta Python 3.10 o superiore con le dipendenze di <code>requirements.txt</code> (PySide6, pyqtgraph, numpy, scipy, sounddevice) e il comando <code>py tornado_sdr.py</code>. Per l'eseguibile e l'installer c'è il <code>build.bat</code> standard dei programmi Tornado, che crea l'ambiente, compila con PyInstaller e genera l'installer con Inno Setup. Il manuale PDF è incluso. Le registrazioni e i salvataggi finiscono in Documenti\TornadoSDR.</p>
 </div>
 
-<div class="sec" id="m4">
-<h2><small>4</small>Limiti e prossimi passi</h2>
-<p>Restano da fare: la prova dell'applicazione unificata sulla scheda reale, la misura in aria del trasmettitore con carico o attenuatore, la verifica del comportamento dei demodulatori con la semibanda inserita, la prima build completa su Windows e lo streaming TX continuo dall'interfaccia (oggi solo da riga di comando).</p>
+<div class="sec" id="m9">
+<h2><small>9</small>Limiti e prossimi passi</h2>
+<p>Restano da fare: la prova dell'applicazione unificata sulla scheda reale, la misura in aria del trasmettitore con carico o attenuatore, la verifica del comportamento dei demodulatori con la semibanda inserita, la prima build completa su Windows, lo streaming TX continuo dall'interfaccia, un riferimento esterno di frequenza e la verifica dell'AD7291.</p>
 </div>

@@ -1,7 +1,7 @@
 {
-  "title": "TornadoSDR 1.0: un'unica applicazione per la LibreSDR senza Linux",
+  "title": "TornadoSDR 1.0: FPGA, firmware e applicazione per la LibreSDR senza Linux",
   "date": "2026-12-15",
   "category": "SDR e RF",
-  "summary": "Ricevitore, analizzatore di spettro, scanner WiFi/BLE, filtro FIR, sinottico e trasmettitore riuniti in una sola applicazione PySide6 in stile HP 9845C, per la LibreSDR con firmware bare-metal (PL 0.6, FW 0.19).",
+  "summary": "Il lavoro completo sulla LibreSDR: pipeline FPGA in Verilog, firmware bare-metal, protocollo UDP, avvio da QSPI, trasmissione da DDR e l'applicazione unica TornadoSDR 1.0 in stile HP 9845C.",
   "cover": "img/menu.jpg"
 }

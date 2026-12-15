@@ -15,7 +15,7 @@ import sys
 ASSETS = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "assets")
 YELLOW = "#FFFF00"
 BLACK = "#000000"
-HAVE_LOGO = os.path.exists(os.path.join(ASSETS, "logo_tornado.png"))
+HAVE_LOGO = os.path.exists(os.path.join(ASSETS, "logo_ufficiale.png"))
 
 
 def _tinted(name: str, color: str, width: int) -> QPixmap:
@@ -42,17 +42,18 @@ def _tinted(name: str, color: str, width: int) -> QPixmap:
 
 
 def app_icon() -> QIcon:
-    """Icona dell'app: il fulmine Tornado reale (arancione su nero), come in tutti i programmi."""
+    """Icona dell'app: fulmine giallo del logo ufficiale Tornado."""
     p = os.path.join(ASSETS, "icon_fulmine.png")
     return QIcon(p) if os.path.exists(p) else QIcon()
 
 
 def logo_pixmap(width: int = 360, fg: str = YELLOW) -> QPixmap:
+    """Logo ufficiale Tornado (fulmine giallo, TORNADO e LABORATORI bianchi su nero), senza ricolorazione."""
     if not HAVE_LOGO:
         pm = QPixmap(width, int(width * 0.8))
         pm.fill(QColor(BLACK))
         return pm
-    return _tinted("logo_tornado.png", fg, width)
+    return QPixmap(os.path.join(ASSETS, "logo_ufficiale.png")).scaledToWidth(width, Qt.SmoothTransformation)
 
 
 STAGES = ((0.0, "AVVIO TORNADOSDR..."), (0.2, "CARICAMENTO INTERFACCIA..."), (0.45, "COLLEGAMENTO ALLA SCHEDA..."),
