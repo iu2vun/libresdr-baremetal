@@ -32,7 +32,7 @@
 #include <malloc.h>
 
 #define FW_NAME     "LibreSDR bring-up"
-#define FW_VERSION  "0.18"
+#define FW_VERSION  "0.19"
 
 /* canale USB abbandonato (2026-11-09): codice lasciato nel progetto ma non avviato */
 #define LSDR_WITH_USB   0

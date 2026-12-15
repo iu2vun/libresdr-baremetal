@@ -52,6 +52,13 @@
 #define LSDR_CMD_TX_STATUS       0x40   /* LSDR_CMD_TX_STATUS_WORDS parole: pkts, bytes, bad, gaps, overflow, last_seq,
                                            queued, PROD, CONS, DMA_STATUS, DMA_CTRL, TX_STATUS */
 #define LSDR_CMD_TX_STATUS_WORDS 12U
+/* flash QSPI (lsdr_qspi.h): per scrivere BOOT.BIN con la scheda in boot QSPI */
+#define LSDR_CMD_QSPI_INFO       0x50   /* 3 parole: ID JEDEC, capacita', registro di stato */
+#define LSDR_CMD_QSPI_ERASE      0x51   /* addr = offset, count = byte (multipli di 64 KB), payload: u32 chiave "ERAS" */
+#define LSDR_CMD_QSPI_READ       0x52   /* addr = offset, count = byte (<= 1024) -> dati */
+#define LSDR_CMD_QSPI_WRITE      0x53   /* addr = offset, count = byte (<= 1024), payload: u32 chiave "WRIT" + dati;
+                                           rilegge e confronta prima di rispondere */
+#define LSDR_CMD_QSPI_CRC        0x54   /* addr = offset, count = byte -> u32 CRC-32 (zlib) del contenuto */
 /* AD9363 e interfaccia LVDS */
 #define LSDR_CMD_AD_INIT         0x30   /* addr = modo (0 AD9363, 1 esteso), count = fdd (0/1) */
 #define LSDR_CMD_AD_RX_LO        0x31   /* payload u64 Hz */

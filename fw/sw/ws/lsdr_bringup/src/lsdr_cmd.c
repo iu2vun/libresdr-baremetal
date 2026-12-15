@@ -10,8 +10,9 @@
 #include "lsdr_stream.h"
 #include "lsdr_strnet.h"
 #include "lsdr_txnet.h"
+#include "lsdr_qspi.h"
 
-#define FW_VER_NUM   0x0012U        /* 0.18: [15:8] major, [7:0] minor */
+#define FW_VER_NUM   0x0013U        /* 0.19: [15:8] major, [7:0] minor */
 
 static lsdr_cmd_stats_t g_st;
 
@@ -232,6 +233,38 @@ uint32_t lsdr_cmd_exec(const uint8_t *rq, uint32_t len, uint8_t *rsp, const net_
         for (i = 0; i < TXNET_STATUS_WORDS; i++)
             wr32(rsp + LSDR_CMD_HDR + 4U * i, w[i]);
         return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, 4U * TXNET_STATUS_WORDS);
+    }
+
+    case LSDR_CMD_QSPI_INFO: {
+        uint32_t w[3];
+        ret = lsdr_qspi_info(w);
+        if (ret) return drv_result(rsp, cmd, seq, ret);
+        for (i = 0; i < 3U; i++)
+            wr32(rsp + LSDR_CMD_HDR + 4U * i, w[i]);
+        return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, 12U);
+    }
+
+    case LSDR_CMD_QSPI_ERASE:
+        if (plen < 4U || rd32(pl) != QSPI_KEY_ERASE) return hdr(rsp, cmd, seq, LSDR_CMD_ST_BADARG, 0);
+        return drv_result(rsp, cmd, seq, lsdr_qspi_erase(addr, cnt));
+
+    case LSDR_CMD_QSPI_READ:
+        if (cnt == 0 || cnt > QSPI_MAX_RW) return hdr(rsp, cmd, seq, LSDR_CMD_ST_BADLEN, 0);
+        ret = lsdr_qspi_read(addr, rsp + LSDR_CMD_HDR, cnt);
+        if (ret) return drv_result(rsp, cmd, seq, ret);
+        return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, cnt);
+
+    case LSDR_CMD_QSPI_WRITE:
+        if (plen < 4U || rd32(pl) != QSPI_KEY_WRITE) return hdr(rsp, cmd, seq, LSDR_CMD_ST_BADARG, 0);
+        if (cnt == 0 || cnt > QSPI_MAX_RW || plen < 4U + cnt) return hdr(rsp, cmd, seq, LSDR_CMD_ST_BADLEN, 0);
+        return drv_result(rsp, cmd, seq, lsdr_qspi_write(addr, pl + 4U, cnt));
+
+    case LSDR_CMD_QSPI_CRC: {
+        uint32_t crc = 0;
+        ret = lsdr_qspi_crc(addr, cnt, &crc);
+        if (ret) return drv_result(rsp, cmd, seq, ret);
+        wr32(rsp + LSDR_CMD_HDR, crc);
+        return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, 4U);
     }
 
     case LSDR_CMD_AD_INIT:

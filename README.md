@@ -2,7 +2,7 @@
 
 *Tornado Laboratori* — firmware **senza Linux** per la **LibreSDR** (Zynq 7020 + AD9363): il processore (PS) esegue un firmware bare-metal minimale e tutta l'elaborazione del segnale sta in una **pipeline FPGA custom** (PL), comandata dal PC via Ethernet. Il PC fa FFT/IFFT, analisi e demodulazione.
 
-**Versione attuale: firmware 0.18 + PL 0.6** (TX da DDR: sintesi e caricamento verificati, portante ciclica con DMA attivo e 0 errori; il segnale RF va ancora misurato). Ultima verificata su RF: firmware 0.17 + PL 0.5, verificata su scheda (streaming 12+12 a 38,4 MS/s, 115,8 MB/s, senza perdite). Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
+**Versione attuale: firmware 0.19 + PL 0.6** (TX da DDR: sintesi e caricamento verificati, portante ciclica con DMA attivo e 0 errori; il segnale RF va ancora misurato). Ultima verificata su RF: firmware 0.17 + PL 0.5, verificata su scheda (streaming 12+12 a 38,4 MS/s, 115,8 MB/s, senza perdite). Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
 
 ## Hardware
 
@@ -88,6 +88,25 @@ Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168
 - App PC: fatti il motore numpy (`dsp_pc.py`) e il progetto del FIR (`fir_design.py`, provato su scheda: errore medio 0,16 dB rispetto al modello). Pavimento di quantizzazione Q2.16 in banda oscura circa 77 dB. GUI HP 9845C complete (analizzatore, pannello FIR, sinottico); resti USB del PC in `pc/lsdr/old/` (nel firmware il codice USB resta ma spento, `LSDR_WITH_USB 0`). Prossimo: TX 5b (riproduzione dalla DDR), 5c (flusso PC -> DAC, UDP 50002), QSPI per ultimo.
 - Da fare, in ordine: GUI in stile HP 9845C (analizzatore, pannello FIR, sinottico), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
 - Aperti: riferimento esterno 10 MHz / PPS assente (il VCTCXO è circa +10 ppm rispetto al quarzo del PS); AD7291 da verificare; USB OTG abbandonata.
+
+## Avvio autonomo da QSPI (firmware 0.19)
+
+La scheda parte da sola da `BOOT.BIN` scritto nella flash QSPI (Winbond W25Q256, ID `EF4019`; il Linux originale e' stato
+sostituito). `program_flash` di Vitis 2022.2 non funziona con la scheda in boot QSPI, quindi la scrittura la fa il firmware
+stesso (`lsdr_qspi.c`, comandi UDP 0x50..0x54, I/O singolo, indirizzi a 3 byte = primi 16 MB). Procedura, da PowerShell:
+
+```
+. .\xenv.ps1
+& "F:\VITIS\Vitis\2022.2\bin\xsct.bat" fw\sw\scripts\build_fw.tcl     # compila il firmware
+.\fw\sw\scripts\make_boot.ps1                                            # fw\boot\BOOT.BIN (FSBL + bitstream + ELF)
+xsct                                                                      # poi: source fw/sw/scripts/run_bringup.tcl ; exit
+cd pc\lsdr ; py qspi_prog.py write                                        # cancella, scrive, verifica CRC + rilettura
+```
+
+Verifica: reset di sistema da xsct (`connect`, `rst -system`) senza caricare nulla: sulla seriale (115200 8N1) ricompare il
+banner e `py qspi_prog.py info` risponde. `qspi_prog.py` ha anche `verify`, `dump` e `probe`; `check_qspi_prog.py` prova il
+tool con una flash finta. Nota: il driver XQspiPs >= 3.7 manda dummy al posto dei dati se nelle scritture il buffer RX non e'
+NULL (corretto in `lsdr_qspi.c`).
 
 ## TX da DDR (PL 0.6 + firmware 0.18)
 

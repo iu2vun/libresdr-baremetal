@@ -1,0 +1,6 @@
+the_ROM_image:
+{
+    [bootloader] C:\Users\Riccardo\Documents\Code\libresdr-baremetal-main\fw\sw\build\lsdr_platform\zynq_fsbl\fsbl.elf
+    C:\Users\Riccardo\Documents\Code\libresdr-baremetal-main\fw\hw\out\libresdr_base.bit
+    C:\Users\Riccardo\Documents\Code\libresdr-baremetal-main\fw\sw\build\lsdr_bringup\Debug\lsdr_bringup.elf
+}
