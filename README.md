@@ -1,8 +1,8 @@
-# LibreSDR bare-metal
+# TornadoSDR (LibreSDR bare-metal)
 
 *Tornado Laboratori* — firmware **senza Linux** per la **LibreSDR** (Zynq 7020 + AD9363): il processore (PS) esegue un firmware bare-metal minimale e tutta l'elaborazione del segnale sta in una **pipeline FPGA custom** (PL), comandata dal PC via Ethernet. Il PC fa FFT/IFFT, analisi e demodulazione.
 
-**Versione attuale: firmware 0.17 + PL 0.5**, verificata su scheda (streaming 12+12 a 38,4 MS/s, 115,8 MB/s, senza perdite). Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
+**Versione attuale: firmware 0.18 + PL 0.6** (TX da DDR: sintesi e caricamento verificati, portante ciclica con DMA attivo e 0 errori; il segnale RF va ancora misurato). Ultima verificata su RF: firmware 0.17 + PL 0.5, verificata su scheda (streaming 12+12 a 38,4 MS/s, 115,8 MB/s, senza perdite). Il progetto è in sviluppo a passi; questo repository contiene l'FPGA, il firmware e le applicazioni PC.
 
 ## Hardware
 
@@ -88,6 +88,19 @@ Rete: PC in `192.168.50.x/24` senza gateway (provato con `.10`), scheda `192.168
 - App PC: fatti il motore numpy (`dsp_pc.py`) e il progetto del FIR (`fir_design.py`, provato su scheda: errore medio 0,16 dB rispetto al modello). Pavimento di quantizzazione Q2.16 in banda oscura circa 77 dB. GUI HP 9845C complete (analizzatore, pannello FIR, sinottico); resti USB del PC in `pc/lsdr/old/` (nel firmware il codice USB resta ma spento, `LSDR_WITH_USB 0`). Prossimo: TX 5b (riproduzione dalla DDR), 5c (flusso PC -> DAC, UDP 50002), QSPI per ultimo.
 - Da fare, in ordine: GUI in stile HP 9845C (analizzatore, pannello FIR, sinottico), TX 5b (riproduzione da DDR) e 5c (streaming dal PC, UDP 50002), avvio autonomo da QSPI (`BOOT.BIN`, con backup della QSPI originale).
 - Aperti: riferimento esterno 10 MHz / PPS assente (il VCTCXO è circa +10 ppm rispetto al quarzo del PS); AD7291 da verificare; USB OTG abbandonata.
+
+## TX da DDR (PL 0.6 + firmware 0.18)
+
+Il PC manda campioni I/Q (16+16 o 8+8 bit) su **UDP 50002** al firmware, che li scrive nel buffer TX in DDR (`0x2C000000`, 256 MB). Il blocco `lsdr_txdma` del PL li legge con la porta AXI HP0 e li passa alla DUC come sorgente 2. Modi: **una volta**, **ciclico**, **flusso** (anello con contatori PROD/CONS e controllo di flusso). Il comando 0x40 (UDP 50000) legge i contatori del firmware e del DMA. Utilizzo dopo la sintesi: 17.873 LUT, 26 BRAM, 168 DSP, WNS +0,26 ns.
+
+| File | Funzione |
+|---|---|
+| `fw/hw/rtl/lsdr_txdma.v` | DMA di lettura DDR → DUC (burst da 128 B, FIFO asincrona, 3 modi) |
+| `fw/sw/ws/lsdr_bringup/src/lsdr_txnet.c/.h` | ingresso UDP 50002, buffer TX, stato |
+| `pc/lsdr/tx_ddr.py` | carica/riproduce forme d'onda, flusso, stato (`py tx_ddr.py tone|file|stream|status|off`) |
+| `pc/lsdr/tx_mod.py` | genera AM, NFM, WFM, SSB, CW, OOK, FSK, BPSK, QPSK e le trasmette |
+| `pc/lsdr/lsdr_rx.py`, `lsdr_wifi.py` | ricevitore multimodo con RDS, AGC/guadagno RX; scanner 2,4 GHz (WiFi/BLE) |
+| `fw/sw/scripts/make_boot.ps1`, `program_qspi.ps1` | `BOOT.BIN` e programmazione della QSPI per l'avvio autonomo |
 
 ## Licenza
 

@@ -27,11 +27,12 @@
 #include "lsdr_net.h"
 #include "lsdr_cmd.h"
 #include "lsdr_strnet.h"
+#include "lsdr_txnet.h"
 #include "lsdr_noos_plat.h"
 #include <malloc.h>
 
 #define FW_NAME     "LibreSDR bring-up"
-#define FW_VERSION  "0.17"
+#define FW_VERSION  "0.18"
 
 /* canale USB abbandonato (2026-11-09): codice lasciato nel progetto ma non avviato */
 #define LSDR_WITH_USB   0
@@ -932,6 +933,7 @@ static int eth_start(void)
         return r;
     net_init(g_eth_mac, NET_IP, NET_MASK, lsdr_eth_tx_alloc, eth_tx_send);
     lsdr_cmd_start();                       /* comandi dal PC su UDP 50000 */
+    txnet_start();                          /* dati TX dal PC su UDP 50002 (passi 5b/5c) */
     {
         strnet_io_t io;
         io.ring_addr = LSDR_STR_RING_ADDR;

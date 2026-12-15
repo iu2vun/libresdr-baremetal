@@ -13,7 +13,6 @@ import argparse
 import sys
 import time
 
-import sa_engine as E
 import tx_engine as T
 from lsdr_net import LibreSDR
 
@@ -44,7 +43,8 @@ def main() -> None:
     if not st["ready"] or not st["fdd"]:
         print("Inizializzazione AD9363 in FDD e taratura LVDS (qualche secondo)...")
         sdr.ad_init(fdd=True)
-        E.Analyzer(sdr).prepare(force_tune=True)
+        sdr.set_rate(T.FS_AD)
+        sdr.tune()
     sdr.set_tx_lo(a.lo_mhz * 1e6)
     sdr.set_tx_atten(0, int(a.atten * 1000))
     amp = int(round(32767 * 10 ** (a.amp / 20)))

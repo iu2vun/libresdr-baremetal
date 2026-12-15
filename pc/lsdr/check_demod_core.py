@@ -60,7 +60,7 @@ fs = 240e3
 n = int(fs * T)
 t = np.arange(n) / fs
 sig = 0.2 * (1 + 0.5 * np.sin(2 * np.pi * 1000 * t)) * np.exp(2j * np.pi * 10e3 * t) + noise(n, 1e-8)
-cfg = DC.DemodConfig("am", offset_hz=10e3)
+cfg = DC.DemodConfig("am", offset_hz=10e3, agc=False)
 a, info = run(fs, cfg, sig)
 f0, sinad, rms = tone_metrics(a, 1000)
 chk("tono a 1 kHz", abs(f0 - 1000) < 20, "(%.1f Hz)" % f0)

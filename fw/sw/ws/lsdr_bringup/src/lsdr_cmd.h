@@ -48,6 +48,10 @@
 #define LSDR_CMD_STREAM_STOP     0x21
 #define LSDR_CMD_STREAM_STATUS   0x22   /* LSDR_CMD_STREAM_STATUS_WORDS parole */
 #define LSDR_CMD_STREAM_STATUS_WORDS 16U
+/* dati TX su UDP 50002 (lsdr_txnet.h) */
+#define LSDR_CMD_TX_STATUS       0x40   /* LSDR_CMD_TX_STATUS_WORDS parole: pkts, bytes, bad, gaps, overflow, last_seq,
+                                           queued, PROD, CONS, DMA_STATUS, DMA_CTRL, TX_STATUS */
+#define LSDR_CMD_TX_STATUS_WORDS 12U
 /* AD9363 e interfaccia LVDS */
 #define LSDR_CMD_AD_INIT         0x30   /* addr = modo (0 AD9363, 1 esteso), count = fdd (0/1) */
 #define LSDR_CMD_AD_RX_LO        0x31   /* payload u64 Hz */

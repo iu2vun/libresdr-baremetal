@@ -19,13 +19,34 @@ KIND_COLOR = {"info": COL["cyan"], "ok": COL["green"], "warn": COL["yellow"], "e
 _FAMILIES = ("VT323", "Consolas", "Lucida Console", "DejaVu Sans Mono", "Liberation Mono", "Courier New")
 
 
+_FONTS_LOADED = False
+
+
+def load_fonts() -> None:
+    """Carica VT323 (OFL) incorporato in assets/fonts: il font Tornado non dipende da cio' che e' installato."""
+    global _FONTS_LOADED
+    if _FONTS_LOADED:
+        return
+    _FONTS_LOADED = True
+    import os
+    import sys
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    d = os.path.join(base, "assets", "fonts")
+    if os.path.isdir(d):
+        for n in sorted(os.listdir(d)):
+            if n.lower().endswith((".ttf", ".otf")):
+                QFontDatabase.addApplicationFont(os.path.join(d, n))
+
+
 def screen_font(px: int = 17) -> QFont:
+    load_fonts()
     have = set(QFontDatabase.families())
     fam = next((f for f in _FAMILIES if f in have), "monospace")
     f = QFont(fam)
     f.setStyleHint(QFont.StyleHint.Monospace)
     f.setFixedPitch(True)
-    f.setPixelSize(px)
+    # VT323 ha il corpo piccolo: a parita' di px appare ~1,4 volte meno alto degli altri monospaziati
+    f.setPixelSize(int(round(px * 1.4)) if fam == "VT323" else px)
     return f
 
 

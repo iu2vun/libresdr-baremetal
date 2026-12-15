@@ -10,7 +10,8 @@
 //   0x43C0_0000 + 0x10000  lsdr_dsp   (memoria di cattura DSP, 64 KB)
 //   0x43C0_0000 + 0x20000  lsdr_adif  (memoria di cattura RX, 128 KB)
 // Finestra AXI 512 KB (bus a 19 bit).
-// Streaming: lsdr_stream scrive i pacchetti in DDR tramite S_AXI_HP0 (AXI3 64 bit, sys_clk).
+// Streaming: lsdr_stream scrive i pacchetti in DDR tramite S_AXI_HP0 (AXI3 64 bit, sys_clk); lsdr_txdma (dentro lsdr_tx)
+// legge il buffer TX dalla stessa porta (canali AR/R).
 // PL 0.5: catena RX = CIC -> FIR 127 prese -> semibanda; NCO, mixer, FFT, IFFT e tracce passati al PC.
 
 `timescale 1ns / 1ps
@@ -100,6 +101,10 @@ module lsdr_top (
     wire        dma_awvalid, dma_awready, dma_wlast, dma_wvalid, dma_wready, dma_bvalid, dma_bready;
     wire [63:0] dma_wdata;
     wire [1:0]  dma_bresp;
+    wire [31:0] dma_araddr;
+    wire        dma_arvalid, dma_arready, dma_rlast, dma_rvalid;
+    wire [63:0] dma_rdata;
+    wire [1:0]  dma_rresp;
     wire        sys_rstn;
 
     wire [31:0] axi_araddr,  axi_awaddr,  axi_rdata,  axi_wdata;
@@ -180,8 +185,8 @@ module lsdr_top (
         .S_AXI_DMA_bresp     (dma_bresp),
         .S_AXI_DMA_bvalid    (dma_bvalid),
         .S_AXI_DMA_bready    (dma_bready),
-        .S_AXI_DMA_araddr    (32'd0),
-        .S_AXI_DMA_arlen     (4'd0),
+        .S_AXI_DMA_araddr    (dma_araddr),
+        .S_AXI_DMA_arlen     (4'd15),
         .S_AXI_DMA_arsize    (3'd3),
         .S_AXI_DMA_arburst   (2'b01),
         .S_AXI_DMA_arlock    (2'b00),
@@ -189,13 +194,13 @@ module lsdr_top (
         .S_AXI_DMA_arprot    (3'b000),
         .S_AXI_DMA_arqos     (4'd0),
         .S_AXI_DMA_arid      (6'd0),
-        .S_AXI_DMA_arvalid   (1'b0),
-        .S_AXI_DMA_arready   (),
-        .S_AXI_DMA_rdata     (),
+        .S_AXI_DMA_arvalid   (dma_arvalid),
+        .S_AXI_DMA_arready   (dma_arready),
+        .S_AXI_DMA_rdata     (dma_rdata),
         .S_AXI_DMA_rid       (),
-        .S_AXI_DMA_rlast     (),
-        .S_AXI_DMA_rresp     (),
-        .S_AXI_DMA_rvalid    (),
+        .S_AXI_DMA_rlast     (dma_rlast),
+        .S_AXI_DMA_rresp     (dma_rresp),
+        .S_AXI_DMA_rvalid    (dma_rvalid),
         .S_AXI_DMA_rready    (1'b1)
     );
 
@@ -407,7 +412,14 @@ module lsdr_top (
         .l_clk     (l_clk),
         .req       (duc_req),
         .tx_i      (duc_i),
-        .tx_q      (duc_q)
+        .tx_q      (duc_q),
+        .m_araddr  (dma_araddr),
+        .m_arvalid (dma_arvalid),
+        .m_arready (dma_arready),
+        .m_rdata   (dma_rdata),
+        .m_rlast   (dma_rlast),
+        .m_rresp   (dma_rresp),
+        .m_rvalid  (dma_rvalid)
     );
 
     // ------------------------------------------------------------------

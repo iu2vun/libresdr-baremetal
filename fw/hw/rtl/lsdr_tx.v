@@ -4,7 +4,7 @@
 //   0x000 ID         RO  0x54584430 "TXD0"
 //   0x004 VERSION    RO  1
 //   0x008 CAPS       RO  [7:0] prese FIR  [8] semibanda x2  [12:9] stadi CIC  [17:13] log2 R massimo
-//                        [21:18] sorgenti presenti (bit 0 costante, 1 rumore PRBS, 2 DDR)
+//                        [21:18] sorgenti presenti (bit 0 costante, 1 rumore PRBS, 2 DDR)  VERSION 2: lettura DDR (5b/5c)
 //   0x00C CTRL       RW  [0] abilita  [1] semibanda attivo  [5:4] sorgente: 0 costante, 1 rumore pseudo-casuale,
 //                        2 DDR (passo 5b)  [11:8] rumore: scorrimento a destra (ampiezza 2^(23-n))
 //   0x010 APPLY      WO  [0]=1: applica la configurazione (azzera la catena, ricarica il FIR, riparte se abilitata)
@@ -17,6 +17,14 @@
 //   0x02C CIC_SH     RW  [6:0] scorrimento della scala CIC (sh = ceil(log2 R^4) - g)
 //   0x030 CIC_C      RW  [17:0] costante della scala CIC (round(2^(ceil(log2 R^4)+17) / R^4))
 //   0x034 CONST      RW  sorgente costante: [31:16] I, [15:0] Q (16 bit con segno, portati a 24 bit << 8)
+//   0x040 DMA_CTRL   RW  [0] avvia la lettura dalla DDR (a 0 azzera tutto)  [2:1] modo: 0 una volta, 1 ciclico, 2 flusso
+//                        [3] formato: 0 = 16+16 bit, 1 = 8+8 bit (campioni con segno, I nel basso)
+//   0x044 DMA_BASE   RW  indirizzo del buffer in DDR (multiplo di 128 byte)
+//   0x048 DMA_LEN    RW  lunghezza del buffer in byte (multiplo di 128, almeno 128)
+//   0x04C DMA_PROD   RW  modo 2: byte resi disponibili dal firmware in totale (mod 2^32)
+//   0x050 DMA_CONS   RO  byte richiesti alla DDR in totale (mod 2^32): spazio libero = LEN - (PROD - CONS)
+//   0x054 DMA_STATUS RO  [0] lettura attiva  [1] finito (modo 0: tutti i dati consegnati)  [2] errore AXI
+//                        [15:8] (riservato)  [31:16] episodi di FIFO a secco dall'avvio (satura)
 //   0x080+4k COEF_k  RW  coefficiente FIR k (k = 0..14), Q2.16 (65536 = 1.0); il guadagno digitale va nei coefficienti
 //   0xFF8, 0xFFC     RO  VERSION e CAPS
 // Il campione esce dall'ADIF con la sorgente TX 4 (ADIF CTRL[6:4]).
@@ -34,7 +42,16 @@ module lsdr_tx (
     input  wire               l_clk,
     input  wire               req,          // dal framer TX: un campione per periodo
     output wire signed [11:0] tx_i,
-    output wire signed [11:0] tx_q
+    output wire signed [11:0] tx_q,
+
+    // AXI3 master di sola lettura verso la DDR (S_AXI_HP0, dominio clk): sorgente "DDR" (passi 5b/5c)
+    output wire [31:0] m_araddr,
+    output wire        m_arvalid,
+    input  wire        m_arready,
+    input  wire [63:0] m_rdata,
+    input  wire        m_rlast,
+    input  wire [1:0]  m_rresp,
+    input  wire        m_rvalid
 );
     localparam NTAPS = 15;
     wire sel = (bus_addr[18:12] == 7'h06);
@@ -52,6 +69,12 @@ module lsdr_tx (
     reg [17:0] r_c = 18'h20000;
     reg signed [17:0] fir_c [0:NTAPS-1];
     reg        apply_tog = 1'b0;
+    reg        d_en = 1'b0, d_fmt8 = 1'b0;
+    reg [1:0]  d_mode = 2'd0;
+    reg [31:0] d_base = 32'h2C000000, d_len = 32'd4096, d_prod = 32'd0;
+    wire [31:0] d_cons;
+    wire        d_done, d_err, d_run;
+    wire [15:0] d_starve;
     integer i0;
     initial begin
         for (i0 = 0; i0 < NTAPS; i0 = i0 + 1) fir_c[i0] = 18'sd0;
@@ -86,6 +109,7 @@ module lsdr_tx (
             bus_ack <= 1'b0; bus_rdata <= 32'd0;
             r_en <= 1'b0; r_hb <= 1'b1; r_src <= 2'd0; r_nsh <= 4'd4;
             r_inc <= 32'd0; r_poff <= 32'd0; r_const <= 32'd0; r_rm1 <= 13'd0; r_sh <= 7'd0; r_c <= 18'h20000;
+            d_en <= 1'b0; d_fmt8 <= 1'b0; d_mode <= 2'd0; d_base <= 32'h2C000000; d_len <= 32'd4096; d_prod <= 32'd0;
             for (i0 = 0; i0 < NTAPS; i0 = i0 + 1) fir_c[i0] <= (i0 == 0) ? 18'sd65536 : 18'sd0;
         end else begin
             bus_ack <= 1'b0;
@@ -101,6 +125,10 @@ module lsdr_tx (
                 10'h00B: r_sh    <= bus_wdata[6:0];
                 10'h00C: r_c     <= bus_wdata[17:0];
                 10'h00D: r_const <= bus_wdata;
+                10'h010: begin d_en <= bus_wdata[0]; d_mode <= bus_wdata[2:1]; d_fmt8 <= bus_wdata[3]; end
+                10'h011: d_base <= {bus_wdata[31:7], 7'd0};
+                10'h012: d_len  <= {bus_wdata[31:7], 7'd0};
+                10'h013: d_prod <= bus_wdata;
                 default: if (idx >= 10'h020 && idx < 10'h020 + NTAPS) fir_c[idx - 10'h020] <= bus_wdata[17:0];
                 endcase
             end
@@ -108,8 +136,8 @@ module lsdr_tx (
                 bus_ack <= 1'b1;
                 case (idx)
                 10'h000: bus_rdata <= 32'h54584430;
-                10'h001, 10'h3FE: bus_rdata <= 32'h00000001;
-                10'h002, 10'h3FF: bus_rdata <= {10'd0, 4'b0011, 5'd13, 4'd5, 1'b1, 8'd15};
+                10'h001, 10'h3FE: bus_rdata <= 32'h00000002;
+                10'h002, 10'h3FF: bus_rdata <= {10'd0, 4'b0111, 5'd13, 4'd5, 1'b1, 8'd15};
                 10'h003: bus_rdata <= {20'd0, r_nsh, 2'd0, r_src, 2'd0, r_hb, r_en};
                 10'h005: bus_rdata <= {25'd0, st_s[5], st_s[4:1], apply_busy, st_s[0]};
                 10'h006: bus_rdata <= {16'd0, ur_bin};
@@ -119,6 +147,12 @@ module lsdr_tx (
                 10'h00B: bus_rdata <= {25'd0, r_sh};
                 10'h00C: bus_rdata <= {14'd0, r_c};
                 10'h00D: bus_rdata <= r_const;
+                10'h010: bus_rdata <= {28'd0, d_fmt8, d_mode, d_en};
+                10'h011: bus_rdata <= d_base;
+                10'h012: bus_rdata <= d_len;
+                10'h013: bus_rdata <= d_prod;
+                10'h014: bus_rdata <= d_cons;
+                10'h015: bus_rdata <= {d_starve, 8'd0, 5'd0, d_err, d_done, d_run};
                 default: bus_rdata <= (idx >= 10'h020 && idx < 10'h020 + NTAPS) ?
                                       {{14{fir_c[idx - 10'h020][17]}}, fir_c[idx - 10'h020]} : 32'd0;
                 endcase
@@ -218,14 +252,24 @@ module lsdr_tx (
         if (!duc_rstn) xs <= 32'h1234ABCD;
         else if (src_rd && l_src == 2'd1) xs <= xs3;
     end
+    wire        dma_valid;
+    wire [47:0] dma_data;
     always @(*) begin
         case (l_src)
         2'd0:    src_data = {l_const[31:16], 8'd0, l_const[15:0], 8'd0};
         2'd1:    src_data = {n_i, n_q};
+        2'd2:    src_data = dma_data;
         default: src_data = 48'd0;
         endcase
     end
-    wire src_valid = (l_src == 2'd0) | (l_src == 2'd1);
+    wire src_valid = (l_src == 2'd0) | (l_src == 2'd1) | ((l_src == 2'd2) & dma_valid);
+
+    lsdr_txdma i_dma (
+        .clk(clk), .rstn(rstn), .en(d_en), .mode(d_mode), .fmt8(d_fmt8), .base(d_base), .len(d_len), .prod(d_prod),
+        .cons(d_cons), .done(d_done), .err(d_err), .running(d_run), .starve_cnt(d_starve),
+        .m_araddr(m_araddr), .m_arvalid(m_arvalid), .m_arready(m_arready), .m_rdata(m_rdata), .m_rlast(m_rlast),
+        .m_rresp(m_rresp), .m_rvalid(m_rvalid),
+        .l_clk(l_clk), .src_rd(src_rd & (l_src == 2'd2) & duc_rstn), .src_valid(dma_valid), .src_data(dma_data));
 
     lsdr_duc #(.NTAPS(NTAPS)) i_duc (
         .clk(l_clk), .rstn(duc_rstn),

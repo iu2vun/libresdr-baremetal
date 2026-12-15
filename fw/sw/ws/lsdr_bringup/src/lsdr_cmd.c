@@ -9,8 +9,9 @@
 #include "lsdr_adif.h"
 #include "lsdr_stream.h"
 #include "lsdr_strnet.h"
+#include "lsdr_txnet.h"
 
-#define FW_VER_NUM   0x0011U        /* 0.17: [15:8] major, [7:0] minor */
+#define FW_VER_NUM   0x0012U        /* 0.18: [15:8] major, [7:0] minor */
 
 static lsdr_cmd_stats_t g_st;
 
@@ -223,6 +224,14 @@ uint32_t lsdr_cmd_exec(const uint8_t *rq, uint32_t len, uint8_t *rsp, const net_
         for (i = 0; i < LSDR_CMD_STREAM_STATUS_WORDS; i++)
             wr32(rsp + LSDR_CMD_HDR + 4U * i, w[i]);
         return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, 4U * LSDR_CMD_STREAM_STATUS_WORDS);
+    }
+
+    case LSDR_CMD_TX_STATUS: {
+        uint32_t w[TXNET_STATUS_WORDS];
+        txnet_status(w);
+        for (i = 0; i < TXNET_STATUS_WORDS; i++)
+            wr32(rsp + LSDR_CMD_HDR + 4U * i, w[i]);
+        return hdr(rsp, cmd, seq, LSDR_CMD_ST_OK, 4U * TXNET_STATUS_WORDS);
     }
 
     case LSDR_CMD_AD_INIT:

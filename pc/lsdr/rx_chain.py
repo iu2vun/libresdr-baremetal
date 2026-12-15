@@ -56,7 +56,7 @@ class Plan:
 
 # modo/uso -> (fs_out di riferimento, scostamento)
 _KINDS = {"audio": (240e3, 60e3), "wfm": (960e3, 250e3), "ook433": (960e3, 250e3), "adsb": (3.84e6, 0.0),
-          "digital": (480e3, 100e3), "wide": (7.68e6, 0.0), "raw": (FS_ADC, 0.0)}
+          "digital": (480e3, 100e3), "wide": (7.68e6, 0.0), "raw": (FS_ADC, 0.0), "scan24": (15.36e6, 0.0), "scan24h": (7.68e6, 0.0)}
 MODE_KIND = {"am": "audio", "nfm": "audio", "usb": "audio", "lsb": "audio", "cw": "audio", "wfm": "wfm"}
 
 
@@ -70,6 +70,11 @@ def make_plan(kind: str, fs_adc: float = FS_ADC, fs_out: float | None = None, of
     off = off0 if offset_hz is None else offset_hz
     if kind == "raw":
         return Plan(kind, 1, False, fs_adc, off)
+    if kind == "scan24":
+        # scanner a salti: 15,36 MS/s senza semibanda, banda piatta +-5,5 MHz (FIR firls con compensazione del CIC)
+        return Plan(kind, 2, False, fs_adc, 0.0, 0.36, 0.48)
+    if kind == "scan24h":                     # come scan24 ma a meta' velocita' (7,68 MS/s, +-2,7 MHz): per PC lenti
+        return Plan(kind, 4, False, fs_adc, 0.0, 0.36, 0.48)
     hb = True
     R = int(round(fs_adc / (f * 2)))
     if R < 1:
@@ -79,7 +84,8 @@ def make_plan(kind: str, fs_adc: float = FS_ADC, fs_out: float | None = None, of
     return Plan(kind, R, hb, fs_adc, off)
 
 
-def design_fir(plan: Plan, method: str = "remez", att_db: float = 80.0) -> np.ndarray:
+def design_fir(plan: Plan, method: str | None = None, att_db: float = 80.0) -> np.ndarray:
+    method = method or ("firls" if plan.kind.startswith("scan24") else "remez")
     fs = plan.fs_fir
     hu, _ = FD.design(plan.fs_adc, plan.R, plan.fpass_rel * fs, plan.fstop_rel * fs, method, att_db, 0.1, True)
     return FD.quantize(hu, 0.0)
@@ -150,6 +156,11 @@ def _board_cls():
                 self._stream(True)
             return st
 
+        def retune(self, hz: float, settle: float = 0.04):
+            """Sposta solo il LO e scarta i campioni del transitorio (scanner a salti)."""
+            self._c(self.sdr.set_rx_lo, int(hz))
+            self.flush(settle)
+
         def set_shift(self, shift: int):
             self.shift = int(shift)
             if self._run:
@@ -186,6 +197,9 @@ class SimRxSource:
         return {"in_funzione": True}
 
     def set_center(self, hz: float):
+        self.lo = float(hz)
+
+    def retune(self, hz: float, settle: float = 0.0):
         self.lo = float(hz)
 
     def set_gain(self, agc, db):

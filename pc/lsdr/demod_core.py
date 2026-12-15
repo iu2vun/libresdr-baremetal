@@ -255,12 +255,16 @@ class Demodulator:
             c, self.env_zi = sg.lfilter([1 - self.p_env], [1.0, -self.p_env], env, zi=self.env_zi)
             a = env / np.maximum(c, 1e-9) - 1.0
             a = self.a_lp.process(a) * 0.7
+            if cfg.agc:
+                a = self.agc.process(a, fc)
         elif cfg.mode in ("nfm", "wfm"):
             zz = np.concatenate([[self.prev], z])
             self.prev = z[-1]
             d = np.angle(zz[1:] * np.conj(zz[:-1])) * (fc / (2 * np.pi))
             if cfg.mode == "nfm":
                 a = self.a_lp.process(d / 5e3) * 0.8
+                if cfg.agc:
+                    a = self.agc.process(a, fc)
             else:
                 a = self.deemph.process(self.a_lp.process(d / 75e3)) * 0.8
         else:

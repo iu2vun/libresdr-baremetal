@@ -10,10 +10,12 @@ from __future__ import annotations
 import time
 
 import numpy as np
+from scipy import signal
 
 import adsb_core as AD
 import demod_core as DC
 import digital_core as DG
+import rds_core as RDS
 import rf433_core as RF
 import rx_chain as RC
 
@@ -33,7 +35,10 @@ class RxEngine:
         self.cfg = DC.DemodConfig("am")
         self.tracker = AD.Tracker()
         self.pulse_buf = np.zeros(0, np.complex64)
+        self._lp = None
+        self.rds: RDS.RdsDecoder | None = None
         self.last_info: dict = {}
+        self.last_iq = None
 
     # ---- sintonia ----
     def plan_for(self, mode: str, fs_out: float | None = None, offset_hz: float | None = None) -> RC.Plan:
@@ -57,12 +62,16 @@ class RxEngine:
         else:
             self.dem = None
         self.pulse_buf = np.zeros(0, np.complex64)
+        self._lp = None
+        self.rds = None
+        if mode == "wfm" and abs(plan.fs_out / 240e3 - round(plan.fs_out / 240e3)) < 1e-6:
+            self.rds = RDS.RdsDecoder(plan.fs_out)
 
     def fine_tune(self, delta_hz: float):
         """Sposta il canale dentro la banda gia' acquisita (senza toccare il LO)."""
+        self.fine_hz = float(delta_hz)
         if self.dem is None:
             return
-        self.fine_hz = float(delta_hz)
         self.cfg.offset_hz = self.plan.offset_hz + delta_hz
         self.dem.set_config(self.cfg)
 
@@ -84,10 +93,16 @@ class RxEngine:
         iq = self.read(seconds if self.mode in ANALOG else max(seconds, 0.25 if self.mode == "adsb" else 0.5))
         if iq is None:
             return {}
+        self.last_iq = iq
         if self.mode in ANALOG:
             a, info = self.dem.process(iq * (1.0 / 2048.0))      # 0 dBFS = tono di ampiezza 2048
             info = dict(info)
             info["audio"] = a
+            if self.rds is not None and self.mode == "wfm":
+                try:
+                    info["rds"] = RDS.snapshot(self.rds.process(iq, self.plan.offset_hz + self.fine_hz))
+                except Exception:                                  # noqa: BLE001  (RDS e' accessorio: mai fermare l'audio)
+                    self.rds = None
             self.last_info = info
             return info
         if self.mode == "adsb":
@@ -102,7 +117,19 @@ class RxEngine:
         if self.mode == "ook433":
             k = np.arange(len(iq))
             bb = iq * np.exp(-2j * np.pi * (self.plan.offset_hz + self.fine_hz) * k / self.plan.fs_out)
-            (pk, rep), pul = RF.analyze_iq(bb.astype(np.complex64), self.plan.fs_out)
+            # filtro di canale a +-40 kHz (telecomandi: pochi kHz di banda): toglie i vicini prima dell'inviluppo
+            if self._lp is None or self._lp[0] != self.plan.fs_out:
+                self._lp = (self.plan.fs_out, signal.firwin(255, 40e3, fs=self.plan.fs_out).astype(np.float32))
+            bb = signal.fftconvolve(bb, self._lp[1], "same").astype(np.complex64)
+            buf = bb                    # niente sovrapposizione: i pacchetti non vengono contati due volte
+            env = np.abs(buf[::8])
+            if np.percentile(env, 99) < 3.0 * np.percentile(env, 20):
+                # solo rumore (nessuna portante a impulsi, meno di ~10 dB di dinamica): la soglia a percentili
+                # taglierebbe il rumore in "impulsi" e inventerebbe pacchetti
+                out = {"packets": [], "repeats": {}, "pulses": []}
+                self.last_info = out
+                return out
+            (pk, rep), pul = RF.analyze_iq(buf, self.plan.fs_out)
             out = {"packets": [p for p in pk if p.bits], "repeats": rep, "pulses": pul}
             self.last_info = out
             return out

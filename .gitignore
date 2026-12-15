@@ -17,3 +17,5 @@ fw/sw/build/
 lsdr_pl05/
 lsdr_pl05.zip
 LibreSDR_resoconto_*.md
+
+*.wav

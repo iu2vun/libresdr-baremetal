@@ -164,6 +164,18 @@
 #define STR_PKT_IQ              1U
 #define STR_PKT_TRACE           2U
 
+/* TX (pagina 0x6000), vedi rtl/lsdr_tx.v: DUC e sorgente DDR */
+#define LSDR_TX_BASE            0x6000U
+#define TXD_REG_CTRL            0x00CU      /* [0] abilita [1] semibanda [5:4] sorgente (0 costante, 1 rumore, 2 DDR) */
+#define TXD_REG_APPLY           0x010U
+#define TXD_REG_STATUS          0x014U
+#define TXD_REG_DMA_CTRL        0x040U      /* [0] avvia [2:1] modo (0 una volta, 1 ciclico, 2 flusso) [3] 8+8 bit */
+#define TXD_REG_DMA_BASE        0x044U
+#define TXD_REG_DMA_LEN         0x048U
+#define TXD_REG_DMA_PROD        0x04CU
+#define TXD_REG_DMA_CONS        0x050U
+#define TXD_REG_DMA_STATUS      0x054U      /* [0] attiva [1] finito [2] errore AXI [31:16] episodi di FIFO a secco */
+
 #define DSP_CAP_MAX             8192U
 #define DSP_R_MAX               8192U
 
